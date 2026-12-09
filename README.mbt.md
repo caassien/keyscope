@@ -148,8 +148,18 @@ produce identical bytes before installing them.
 The fixtures prove the decoder agrees with Apple's writer on real files; they
 do not show which decision produced that agreement. `bplist_wbtest.mbt` builds
 malformed files instead — a count that is not an integer, an integer wider than
-eight bytes, a reference past the end of the table — so each rejection is
+sixteen bytes, a reference past the end of the table — so each rejection is
 exercised rather than assumed.
+
+CI runs on Linux only, and that is the point rather than a simplification. The
+library claims to read an Apple format with no Apple framework; the machine
+that shows the claim holds is the one with no CoreFoundation on it. The macOS
+job is defined behind `workflow_dispatch` instead, because hosted macOS arm64
+runners are capacity-constrained and the job here once sat in a queue until it
+was cancelled — a check that never starts is not a check, and an always-red
+build hides the real failure next time. That job also regenerates the fixtures
+and fails if the committed bytes moved, which is the one check that genuinely
+needs Foundation.
 
 Eight mutations were applied to the decoder to check that the tests are not
 decorative, and each one broke at least one test:
