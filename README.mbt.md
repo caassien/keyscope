@@ -49,6 +49,19 @@ Nothing in the format carries a type wider than "this is a string". An
 only in the `$classes` array, which is why the class chain is read for every
 object rather than inferred from its tag.
 
+## Not another plist reader
+
+`Han-Wentao/moonplist` already reads and writes binary and XML property lists,
+and it is a better tool than this one for that job: it has an encoder, an XML
+side, RFC 6901 pointers and structural editing, none of which are here.
+
+What it does not do is interpret the object graph. A `CF$UID` in its model is an
+opaque `Uid(UInt64)` value; following one to the object it names, reading that
+object's `$class` chain, and turning the flat `$objects` table into the tree the
+archive was made from is the entire job of this library. If all you need is a
+plist as data, use `moonplist`. If you need to know that entry 12 is the
+dictionary whose `name` key holds the string "keyscope", that is what this does.
+
 ## What this is for
 
 This is the encoding behind:
