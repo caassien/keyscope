@@ -8,15 +8,8 @@ on:
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Linux is the interesting case: it has no otool and no Mach-O
-        # toolchain, so it proves the parser stands on its own. macOS is
-        # included because that is where the fixtures came from.
-        os: [ubuntu-latest, macos-latest]
+    name: test
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -44,3 +37,55 @@ jobs:
 
       - name: Build CLI
         run: moon build cmd/main
+
+  # Linux is the case that matters, and it is the only one that runs on every
+  # push. This library claims to read an Apple format without an Apple
+  # framework; a machine with no CoreFoundation and no Xcode is what puts that
+  # claim to the test, and it does so in about twenty seconds.
+  #
+  # macOS used to be in the matrix as well, on the reasoning that it is where
+  # the fixtures came from. It made CI red instead: hosted macOS arm64 runners
+  # are capacity-constrained, and the job in this repository was cancelled
+  # after fifteen minutes of waiting for a runner it never got. A check that
+  # cannot start is not a check, and a permanently red build hides a real
+  # failure the next time one occurs. It is reachable by hand here for anyone
+  # who wants it on a day the queue is short.
+  test-macos:
+    name: test (macOS, manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> $GITHUB_PATH
+
+      - name: Show toolchain versions
+        run: |
+          moon version --all
+          moonc -v
+
+      - name: Update dependencies
+        run: moon update
+
+      - name: Check formatting
+        run: moon fmt --check
+
+      - name: Check
+        run: moon check --deny-warn
+
+      - name: Test
+        run: moon test
+
+      - name: Build CLI
+        run: moon build cmd/main
+
+      # The fixtures come from Foundation's own writer, so this job is also the
+      # one that can regenerate them and confirm the committed bytes still match
+      # what NSKeyedArchiver produces today.
+      - name: Regenerate fixtures and check they are unchanged
+        run: |
+          ./internal/fixtures/make_fixtures.sh
+          git diff --exit-code internal/fixtures/
