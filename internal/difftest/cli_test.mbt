@@ -101,3 +101,44 @@ test "cli: the header names the version and the archiver" {
   assert_true(h.contains("archiver NSKeyedArchiver"), msg=h)
   assert_true(h.contains("root-key root"), msg=h)
 }
+
+///|
+/// A `CliError` renders as the message it carries, not as its type name.
+///
+/// This is the mistake that shipped: `run` was declared with a bare `raise`, so
+/// the value caught in `main` was an `Error` and `to_string` resolved to the
+/// generated one. Every failure printed the fully qualified type name, and the
+/// tests passed because none of them looked at the text.
+test "cli: an error renders as its message" {
+  let e = @lib.CliError("unknown option: --jsn")
+  assert_eq(e.to_string(), "unknown option: --jsn")
+  assert_false(
+    e.to_string().contains("CliError"),
+    msg="the type name leaked into the message",
+  )
+}
+
+///|
+/// Every rejection `parse_args` makes carries a message a reader can act on.
+test "cli: parse_args messages name the problem" {
+  let unknown = try {
+    let _ = @lib.parse_args(["--nope"])
+    ""
+  } catch {
+    e => e.to_string()
+  }
+  assert_true(
+    unknown.contains("unknown option") && unknown.contains("--nope"),
+    msg=unknown,
+  )
+  let two_files = try {
+    let _ = @lib.parse_args(["a.plist", "b.plist"])
+    ""
+  } catch {
+    e => e.to_string()
+  }
+  assert_true(
+    two_files.contains("a second") && two_files.contains("b.plist"),
+    msg=two_files,
+  )
+}
