@@ -460,6 +460,28 @@ fn decode_scalar(b : Bounds, r : ObjRef) -> Plist raise KeyscopeError {
 }
 
 ///|
+/// Validates a reference's target before it is followed.
+///
+/// `read_ref` checks that the reference sits inside the container that holds
+/// it; this checks that what it points *at* exists. Both are needed. A file can
+/// hold a reference whose own position is fine and whose value is past the end
+/// of the table, and following that one indexes an array out of bounds instead
+/// of reporting a bad file.
+fn checked_ref(
+  b : Bounds,
+  body : Int64,
+  index : Int64,
+  ref_size : UInt32,
+  count : Int64,
+) -> Int64 raise KeyscopeError {
+  let v = read_ref(b, body, index, ref_size, count)
+  if v < 0L || v >= count {
+    raise BadValue(field="object reference", value=v)
+  }
+  v
+}
+
+///|
 /// Materialises one object, recursing into any container it holds.
 ///
 /// `depth` bounds the recursion. A malformed file can make an array reference
@@ -483,7 +505,7 @@ fn materialize(
       let items : Array[Plist] = []
       let mut i = 0L
       while i < r.count {
-        let idx = read_ref(b, r.body, i, ref_size, n)
+        let idx = checked_ref(b, r.body, i, ref_size, n)
         items.push(materialize(b, refs, raw, ref_size, idx.to_int(), depth + 1))
         i = i + 1L
       }
@@ -493,8 +515,8 @@ fn materialize(
       let entries : Array[(String, Plist)] = []
       let mut i = 0L
       while i < r.count {
-        let k = read_ref(b, r.body, i, ref_size, n)
-        let v = read_ref(b, r.body, r.count + i, ref_size, n)
+        let k = checked_ref(b, r.body, i, ref_size, n)
+        let v = checked_ref(b, r.body, r.count + i, ref_size, n)
         // A key is always a string object and never a container, so it is
         // read straight from the scalar pass rather than materialised.
         let key = match raw[k.to_int()] {

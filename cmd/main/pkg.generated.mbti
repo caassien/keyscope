@@ -6,7 +6,6 @@ package "caassien/keyscope/cmd/main"
 // Errors
 
 // Types and methods
-type Options
 
 // Type aliases
 
