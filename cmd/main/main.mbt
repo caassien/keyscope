@@ -7,7 +7,7 @@
 
 ///|
 /// Reads a file and prints its object graph.
-fn run(o : @lib.Options) -> Unit raise {
+fn run(o : @lib.Options) -> Unit raise @lib.CliError {
   if o.path == "" {
     raise @lib.CliError("no input file given")
   }
