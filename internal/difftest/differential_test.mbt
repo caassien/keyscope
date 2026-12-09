@@ -93,3 +93,134 @@ fn trim_trailing_newline(s : String) -> String {
     s
   }
 }
+
+///|
+/// Every truncation of a fixture is either refused or decoded, never read past
+/// the end of the buffer.
+///
+/// This is the test that matters most for a parser of untrusted bytes, and the
+/// one that is easiest to write in a way that asserts nothing: catching the
+/// error and returning success passes whether the decoder refuses or crashes.
+/// The assertion is therefore on the *contract* — a cut either decodes or
+/// raises a `KeyscopeError` — and the count of cuts that decode is pinned, so a
+/// change that starts silently accepting a truncated file is visible.
+test "reject: no truncation of a fixture reads past the buffer" {
+  let full = fixture("sample.plist")
+  let mut decoded = 0
+  let mut refused = 0
+  for n in 0..<full.length() {
+    let cut = full[:n].to_owned()
+    try {
+      let _ = @lib.parse_archive(cut)
+      decoded = decoded + 1
+    } catch {
+      @lib.BadMagic(_) => refused = refused + 1
+      @lib.OutOfBounds(..) => refused = refused + 1
+      @lib.Inconsistent(..) => refused = refused + 1
+      @lib.Unsupported(_) => refused = refused + 1
+      @lib.BadValue(..) => refused = refused + 1
+      @lib.LimitExceeded(..) => refused = refused + 1
+    }
+  }
+  assert_eq(decoded + refused, full.length())
+  // Every prefix is refused, and that is the right answer rather than a
+  // coincidence: a binary plist is located from its 32-byte trailer, which is
+  // at the end, so removing any byte moves the trailer onto a different part of
+  // the file and the offset table no longer lands where the header says. A
+  // decoder that accepted some prefix would be reading a file whose own
+  // description of itself points somewhere else.
+  assert_eq(decoded, 0, msg="a prefix was accepted as a whole archive")
+  assert_eq(refused, 585, msg="the refusal count changed")
+}
+
+///|
+/// A `$class` chain is read by following the UID to the shared class object,
+/// not by assuming the class object sits next to the instance.
+///
+/// Every object of one class names the *same* `$class` entry. An implementation
+/// that recorded the index of the instance instead of the index it points at
+/// happens to work when each class has one instance and fails as soon as two
+/// objects share a class - which the sample fixture does, since its outer and
+/// nested dictionaries are both `NSMutableDictionary`.
+test "graph: two objects of one class share one class entry" {
+  let a = @lib.parse_archive(fixture("sample.plist"))
+  // The fixture has an outer dictionary and a nested one; both must decode to
+  // a dictionary rather than one of them being reported as unmodelled.
+  let (outer, inner) = match a.root {
+    @lib.Dict(entries) => {
+      let mut nested : @lib.Node = @lib.Null
+      let mut outer_ok = false
+      for pair in entries {
+        if pair.0 == "nested" {
+          nested = pair.1
+        }
+        if pair.0 == "name" {
+          outer_ok = true
+        }
+      }
+      (outer_ok, nested)
+    }
+    _ => (false, @lib.Null)
+  }
+  assert_true(outer, msg="the outer dictionary did not decode")
+  assert_true(
+    inner is @lib.Dict(_),
+    msg="the nested dictionary decoded as something else",
+  )
+}
+
+///|
+/// A dictionary's key is itself a reference into the object table.
+///
+/// The keys of a keyed archive's dictionary are not inline strings; each is a
+/// UID pointing at a string object. Reading the key's reference value as text
+/// would produce a number, so the keys coming out as the expected names is the
+/// assertion that the indirection was followed.
+test "graph: dictionary keys are resolved through the object table" {
+  let a = @lib.parse_archive(fixture("collections.plist"))
+  let keys = match a.root {
+    @lib.Dict(entries) => entries.map(fn(p) { p.0 })
+    _ => []
+  }
+  for want in ["deep", "emptyArray", "emptyDict", "first", "second"] {
+    assert_true(
+      keys.contains(want),
+      msg="missing key \{want}; got \{keys.join(", ")}",
+    )
+  }
+  // The keys must be names, not the UIDs that reference them.
+  for k in keys {
+    assert_true(
+      !k.contains("uid"),
+      msg="key \{k} looks like an unresolved reference",
+    )
+  }
+}
+
+///|
+/// The same object referenced from two places decodes to the same value twice.
+///
+/// `collections.plist` points `first` and `second` at one shared array. A
+/// decoder that memoised visited objects to guard against cycles would return
+/// the second one as a missing value; this asserts both are present and equal.
+test "graph: a shared object is reachable from every reference to it" {
+  let a = @lib.parse_archive(fixture("collections.plist"))
+  let entries = match a.root {
+    @lib.Dict(e) => e
+    _ => fail("root is not a dictionary")
+  }
+  let mut first : @lib.Node = @lib.Null
+  let mut second : @lib.Node = @lib.Null
+  for pair in entries {
+    if pair.0 == "first" {
+      first = pair.1
+    }
+    if pair.0 == "second" {
+      second = pair.1
+    }
+  }
+  let render_first = first.render("")
+  let render_second = second.render("")
+  assert_eq(render_first, "array 1\n  str shared\nend\n")
+  assert_eq(render_second, render_first)
+}
