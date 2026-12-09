@@ -87,10 +87,11 @@ fn main {
 - `Node::render(indent)` — indented text
 - `Node::to_json()` — JSON
 
-`Node` carries `Null`, `Bool`, `Int`, `Real`, `Str`, `Data`, `Date`, `Uuid`,
-`Url`, `Array` and `Dict`, plus `Other(className)` for a class this version does
-not model. The class name is kept so that an unmodelled object is visible rather
-than silently dropped.
+`Node` carries `Null`, `Bool`, `Int`, `Uint`, `Real`, `Str`, `Data`, `Date`,
+`Uuid`, `Url`, `Set`, `Array` and `Dict`, plus `Other(className)` for a class
+this version does not model. The class name is kept so that an unmodelled object
+is visible rather than silently dropped. `Uint` exists because a writer may store
+an integer at sixteen bytes whose value does not fit in `Int64`.
 
 ## Command line
 
@@ -150,6 +151,28 @@ decorative, and each one broke at least one test:
 | UUID bytes reversed | `classes.plist` |
 | the `-0.0` sign dropped | `numbers.plist` |
 | keys sorted with `String::compare` instead of byte order | `sample.plist` |
+
+## Against the real world
+
+Seven fixtures are a small sample. macOS itself is the larger one, so
+`tools/sweep` reads every binary property list it can be pointed at:
+
+```console
+$ find /System/Library /Library -name '*.plist' > /tmp/paths.txt
+$ moon run tools/sweep -- /tmp/paths.txt
+read 14183, failed 0, not a binary plist 0
+```
+
+Every one of the 14183 files under `/System/Library` and `/Library` decodes.
+Two bugs came out of running that, and neither was reachable from the fixtures:
+
+- A dictionary with more reference slots than the object table has entries was
+  rejected. A ten-pair dictionary has twenty slots, and a file may hold fewer
+  objects than that; 278 files failed on this alone.
+- Sixteen-byte integers were refused as too wide. Some writers use that width
+  for values that will not fit in `Int64`, and `AGXMetalPerfCountersExternal.plist`
+  holds `0x8000_0010_0000_0000` — a positive number that a signed read turns
+  negative.
 
 ## License
 
