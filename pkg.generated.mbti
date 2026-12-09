@@ -46,20 +46,6 @@ pub(all) struct Archive {
 }
 pub fn Archive::header(Self) -> String
 
-pub(all) struct Bounds {
-  bytes : Bytes
-  start : Int64
-  limit : Int64
-}
-pub fn Bounds::length(Self) -> Int64
-pub fn Bounds::of_bytes(Bytes) -> Self
-pub fn Bounds::read_bytes(Self, Cursor, Int64) -> (Bytes, Cursor) raise KeyscopeError
-pub fn Bounds::read_u16(Self, Cursor) -> (UInt32, Cursor) raise KeyscopeError
-pub fn Bounds::read_u32(Self, Cursor) -> (UInt32, Cursor) raise KeyscopeError
-pub fn Bounds::read_u64(Self, Cursor) -> (Int64, Cursor) raise KeyscopeError
-pub fn Bounds::read_u8(Self, Cursor) -> (UInt32, Cursor) raise KeyscopeError
-pub fn Bounds::require(Self, Int64, Int64, String) -> Unit raise KeyscopeError
-
 pub(all) struct Bplist {
   offset_size : UInt32
   ref_size : UInt32
@@ -67,18 +53,6 @@ pub(all) struct Bplist {
   root : Int64
   objects : Array[Plist]
 }
-
-pub(all) struct Cursor {
-  pos : Int64
-  endian : Endian
-  marked : Bool
-}
-
-pub(all) enum Endian {
-  Little
-  Big
-}
-pub fn Endian::to_string(Self) -> String
 
 pub(all) enum Node {
   Null

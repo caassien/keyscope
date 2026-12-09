@@ -10,7 +10,7 @@
 ///
 /// `start` is usually 0; it is non-zero when the window covers one slice of a
 /// container that holds several.
-pub(all) struct Bounds {
+priv struct Bounds {
   /// The whole buffer.
   bytes : Bytes
   /// First readable offset.
@@ -21,13 +21,13 @@ pub(all) struct Bounds {
 
 ///|
 /// Wraps a whole buffer as readable from 0 to its length.
-pub fn Bounds::of_bytes(bytes : Bytes) -> Bounds {
+fn Bounds::of_bytes(bytes : Bytes) -> Bounds {
   Bounds::{ bytes, start: 0L, limit: bytes.length().to_int64(), }
 }
 
 ///|
 /// Number of readable bytes.
-pub fn Bounds::length(self : Bounds) -> Int64 {
+fn Bounds::length(self : Bounds) -> Int64 {
   self.limit - self.start
 }
 
@@ -36,7 +36,7 @@ pub fn Bounds::length(self : Bounds) -> Int64 {
 ///
 /// Every read below calls this first, so a length taken from the file can never
 /// become an index past the end of the buffer.
-pub fn Bounds::require(
+fn Bounds::require(
   self : Bounds,
   offset : Int64,
   size : Int64,

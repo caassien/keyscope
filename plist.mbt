@@ -96,7 +96,7 @@ fn read_extended_count(
   if (tag & 0x0FU) != 0x0FU {
     return ((tag & 0x0F).to_int64(), body)
   }
-  let c = Cursor::{ pos: body, endian: Endian::Big, marked: false, }
+  let c = Cursor::{ pos: body, }
   let (kind, c1) = b.read_u8(c)
   if (kind & 0xF0U) != 0x10U {
     raise Inconsistent(
@@ -245,7 +245,7 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
       limit=b.length(),
     )
   }
-  let head = Cursor::{ pos: 0L, endian: Endian::Big, marked: false, }
+  let head = Cursor::{ pos: 0L, }
   let (magic, c1) = b.read_u32(head)
   if magic != BPLIST_MAGIC {
     raise BadMagic(magic~)
@@ -265,7 +265,7 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
     )
   }
   let trailer_at = b.length() - 32L
-  let tc = Cursor::{ pos: trailer_at + 6L, endian: Endian::Big, marked: false, }
+  let tc = Cursor::{ pos: trailer_at + 6L, }
   let (offset_size, tc) = b.read_u8(tc)
   let (ref_size, tc) = b.read_u8(tc)
   let (object_count, tc) = b.read_u64(tc)
@@ -299,7 +299,7 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
   }
   // Read the offset table.
   let offsets : Array[Int64] = []
-  let oc = Cursor::{ pos: table, endian: Endian::Big, marked: false, }
+  let oc = Cursor::{ pos: table, }
   let mut cur = oc
   for _ in 0..<count.to_int() {
     let mut v = 0L
@@ -320,7 +320,7 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
         detail="object \{i} starts at \{at}, outside the object area",
       )
     }
-    let c = Cursor::{ pos: at, endian: Endian::Big, marked: false, }
+    let c = Cursor::{ pos: at, }
     let (tag, c1) = b.read_u8(c)
     let (count, body) = read_extended_count(b, tag, c1.pos, table)
     refs.push(ObjRef::{ kind: tag & 0xF0, count, body, })
@@ -389,11 +389,11 @@ fn decode_scalar(b : Bounds, r : ObjRef) -> Plist raise KeyscopeError {
       // A 4-byte real is a single-precision float whose bits are not the low
       // half of the equivalent double; widening has to go through the float.
       let bits = if nbytes == 4L {
-        let c = Cursor::{ pos: r.body, endian: Endian::Big, marked: false, }
+        let c = Cursor::{ pos: r.body, }
         let (v, _) = b.read_u32(c)
         single_to_double(v)
       } else {
-        let c = Cursor::{ pos: r.body, endian: Endian::Big, marked: false, }
+        let c = Cursor::{ pos: r.body, }
         let (v, _) = b.read_u64(c)
         v.reinterpret_as_double()
       }
@@ -403,25 +403,19 @@ fn decode_scalar(b : Bounds, r : ObjRef) -> Plist raise KeyscopeError {
       if r.count != 3L {
         raise Unsupported(what="date object not stored as an 8-byte real")
       }
-      let c = Cursor::{ pos: r.body, endian: Endian::Big, marked: false, }
+      let c = Cursor::{ pos: r.body, }
       let (v, _) = b.read_u64(c)
       Plist::Date(v.reinterpret_as_double())
     }
     0x40U => {
-      let (data, _) = b.read_bytes(
-        Cursor::{ pos: r.body, endian: Endian::Big, marked: false, },
-        r.count,
-      )
+      let (data, _) = b.read_bytes(Cursor::{ pos: r.body, }, r.count)
       Plist::Data(data)
     }
     0x50U => {
 
       // Type 5 is ASCII: one byte per character, and the count is that many
       // bytes.
-      let (bytes, _) = b.read_bytes(
-        Cursor::{ pos: r.body, endian: Endian::Big, marked: false, },
-        r.count,
-      )
+      let (bytes, _) = b.read_bytes(Cursor::{ pos: r.body, }, r.count)
       Plist::Str(@utf8.decode_lossy(bytes))
     }
     0x60U => {
@@ -433,10 +427,7 @@ fn decode_scalar(b : Bounds, r : ObjRef) -> Plist raise KeyscopeError {
     0x70U => {
       // Type 7 is UTF-8, which no Foundation writer emits but other bplist
       // writers do; the count is bytes.
-      let (bytes, _) = b.read_bytes(
-        Cursor::{ pos: r.body, endian: Endian::Big, marked: false, },
-        r.count,
-      )
+      let (bytes, _) = b.read_bytes(Cursor::{ pos: r.body, }, r.count)
       Plist::Str(@utf8.decode_lossy(bytes))
     }
     0x80U => {

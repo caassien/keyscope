@@ -1,4 +1,4 @@
-// Errors, byte order, and the cursor every reader threads through.
+// Errors and the cursor every reader threads through.
 //
 // The library is a reader, not a verifier: it decodes structure and reports
 // what is there. Every failure below names the field and the offset, because a
@@ -37,123 +37,69 @@ pub fn KeyscopeError::to_string(self : KeyscopeError) -> String {
 }
 
 ///|
-/// Which way a multi-byte integer is stored.
-pub(all) enum Endian {
-  /// Least significant byte first.
-  Little
-  /// Most significant byte first. This is what a binary plist uses.
-  Big
-}
-
-///|
-/// Renders a byte order.
-pub fn Endian::to_string(self : Endian) -> String {
-  match self {
-    Little => "little-endian"
-    Big => "big-endian"
-  }
-}
-
-///|
-/// A position in a buffer together with the byte order to read it in.
+/// A position in a buffer.
 ///
 /// Reads return the value and a new cursor, so a caller cannot accidentally
 /// reuse a stale position; the type system makes the threading explicit.
-pub(all) struct Cursor {
+///
+/// There is no byte-order field. A binary property list is big-endian
+/// throughout - the format has no byte-order mark and no way to say otherwise -
+/// so a cursor carrying an order would be carrying a value that is always the
+/// same, and every reader below would still have to handle a second case that
+/// cannot occur.
+priv struct Cursor {
   /// Absolute offset of the next byte to read.
   pos : Int64
-  /// Byte order for multi-byte reads.
-  endian : Endian
-  /// Whether this byte order was chosen from a byte-order mark.
-  marked : Bool
 }
 
 ///|
 /// Reads a single byte.
-pub fn Bounds::read_u8(
+fn Bounds::read_u8(
   self : Bounds,
   c : Cursor,
 ) -> (UInt32, Cursor) raise KeyscopeError {
   self.require(c.pos, 1L, "byte")
   let v = self.bytes.at(c.pos.to_int()).to_int()
-  (v.reinterpret_as_uint(), Cursor::{ ..c, pos: c.pos + 1L, })
+  (v.reinterpret_as_uint(), Cursor::{ pos: c.pos + 1L, })
 }
 
 ///|
-/// Reads two bytes in the cursor's byte order.
-pub fn Bounds::read_u16(
-  self : Bounds,
-  c : Cursor,
-) -> (UInt32, Cursor) raise KeyscopeError {
-  self.require(c.pos, 2L, "16-bit integer")
-  let a = self.bytes.at(c.pos.to_int()).to_int()
-  let b = self.bytes.at((c.pos + 1L).to_int()).to_int()
-  let v = match c.endian {
-    Little => (b << 8) | a
-    Big => (a << 8) | b
-  }
-  (v.reinterpret_as_uint(), Cursor::{ ..c, pos: c.pos + 2L, })
-}
-
-///|
-/// Reads four bytes in the cursor's byte order.
-pub fn Bounds::read_u32(
+/// Reads four big-endian bytes.
+fn Bounds::read_u32(
   self : Bounds,
   c : Cursor,
 ) -> (UInt32, Cursor) raise KeyscopeError {
   self.require(c.pos, 4L, "32-bit integer")
   let mut v = 0
-  match c.endian {
-    Little =>
-      for i in 0..<4 {
-        let b = self.bytes.at((c.pos + i.to_int64()).to_int()).to_int()
-        v = v | (b << (8 * i))
-      }
-    Big =>
-      for i in 0..<4 {
-        let b = self.bytes.at((c.pos + i.to_int64()).to_int()).to_int()
-        v = (v << 8) | b
-      }
+  for i in 0..<4 {
+    let b = self.bytes.at((c.pos + i.to_int64()).to_int()).to_int()
+    v = (v << 8) | b
   }
-  (v.reinterpret_as_uint(), Cursor::{ ..c, pos: c.pos + 4L, })
+  (v.reinterpret_as_uint(), Cursor::{ pos: c.pos + 4L, })
 }
 
 ///|
-/// Reads eight bytes in the cursor's byte order.
+/// Reads eight big-endian bytes.
 ///
 /// The value is returned bit-for-bit in an `Int64`. A binary plist stores its
 /// integer objects as unsigned, and the sign of any particular one is decided
 /// by the caller from the width that was actually written.
-pub fn Bounds::read_u64(
+fn Bounds::read_u64(
   self : Bounds,
   c : Cursor,
 ) -> (Int64, Cursor) raise KeyscopeError {
   self.require(c.pos, 8L, "64-bit integer")
   let mut v = 0L
-  match c.endian {
-    Little =>
-      for i in 0..<8 {
-        let b = self.bytes
-          .at((c.pos + (7 - i).to_int64()).to_int())
-          .to_int()
-          .to_int64()
-        v = (v << 8) | b
-      }
-    Big =>
-      for i in 0..<8 {
-        let b = self.bytes
-          .at((c.pos + i.to_int64()).to_int())
-          .to_int()
-          .to_int64()
-        v = (v << 8) | b
-      }
+  for i in 0..<8 {
+    let b = self.bytes.at((c.pos + i.to_int64()).to_int()).to_int().to_int64()
+    v = (v << 8) | b
   }
-  (v, Cursor::{ ..c, pos: c.pos + 8L, })
+  (v, Cursor::{ pos: c.pos + 8L, })
 }
 
 ///|
 /// Reads `n` bytes as a fresh `Bytes`.
-pub fn Bounds::read_bytes(
+fn Bounds::read_bytes(
   self : Bounds,
   c : Cursor,
   n : Int64,
@@ -165,7 +111,7 @@ pub fn Bounds::read_bytes(
     out.write_byte(self.bytes.at((c.pos + i).to_int()))
     i = i + 1L
   }
-  (out.to_bytes(), Cursor::{ ..c, pos: c.pos + n, })
+  (out.to_bytes(), Cursor::{ pos: c.pos + n, })
 }
 
 ///|
