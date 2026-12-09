@@ -103,6 +103,16 @@ test "cli: the header names the version and the archiver" {
 }
 
 ///|
+/// Builds a byte string from integers.
+fn local_bytes(values : Array[Int32]) -> Bytes {
+  let out = Buffer()
+  for v in values {
+    out.write_byte(v.to_int64().to_byte())
+  }
+  out.to_bytes()
+}
+
+///|
 /// A `CliError` renders as the message it carries, not as its type name.
 ///
 /// This is the mistake that shipped: `run` was declared with a bare `raise`, so
@@ -141,4 +151,69 @@ test "cli: parse_args messages name the problem" {
     two_files.contains("a second") && two_files.contains("b.plist"),
     msg=two_files,
   )
+}
+
+///|
+/// Every node type has a text form and a JSON form, and each is asserted
+/// individually.
+///
+/// The fixtures exercise all of these, but through the differential test, which
+/// only says the whole rendering matched. A branch that renders one type as a
+/// plausible-looking wrong thing would still pass there if the fixture happened
+/// not to contain that type; these assert each one directly.
+test "render: every node type has a text form" {
+  let cases : Array[(@lib.Node, String)] = [
+    (@lib.Null, "null\n"),
+    (@lib.Bool(true), "bool true\n"),
+    (@lib.Bool(false), "bool false\n"),
+    (@lib.Int(-7L), "int -7\n"),
+    (@lib.Real(2.5), "real 2.5\n"),
+    // An integral real keeps its point, so it stays distinguishable from int.
+    (@lib.Real(3.0), "real 3.0\n"),
+    (@lib.Str("hi"), "str hi\n"),
+    (@lib.Data(local_bytes([0xDE, 0xAD])), "data dead\n"),
+    (@lib.Date(0.0), "date 0.0\n"),
+    (
+      @lib.Uuid("6f9619ff-8b86-d011-b42d-00c04fc964ff"),
+      "uuid 6f9619ff-8b86-d011-b42d-00c04fc964ff\n",
+    ),
+    (@lib.Url("https://example.invalid/a"), "url https://example.invalid/a\n"),
+    (@lib.Other(className="MyClass"), "other MyClass\n"),
+    (@lib.Array([@lib.Int(1L)]), "array 1\n  int 1\nend\n"),
+    (
+      @lib.Set([@lib.Str("b"), @lib.Str("a")]),
+      "set 2\n  element str a\n  element str b\nend\n",
+    ),
+    (
+      @lib.Dict([("b", @lib.Int(2L)), ("a", @lib.Int(1L))]),
+      "dict\n  key a\n    int 1\n  key b\n    int 2\nend\n",
+    ),
+  ]
+  for c in cases {
+    assert_eq(c.0.render(""), c.1)
+  }
+}
+
+///|
+/// The same for JSON, where the shapes differ: a date and a byte string cannot
+/// be plain values.
+test "render: every node type has a JSON form" {
+  let cases : Array[(@lib.Node, String)] = [
+    (@lib.Null, "null"),
+    (@lib.Bool(true), "true"),
+    (@lib.Int(-7L), "-7"),
+    (@lib.Real(2.5), "2.5"),
+    (@lib.Str("hi"), "\"hi\""),
+    (@lib.Data(local_bytes([0xDE, 0xAD])), "{\"data\":\"dead\"}"),
+    (@lib.Date(0.0), "{\"date\":0.0}"),
+    (@lib.Uuid("u"), "{\"uuid\":\"u\"}"),
+    (@lib.Url("v"), "{\"url\":\"v\"}"),
+    (@lib.Other(className="MyClass"), "{\"unmodelledClass\":\"MyClass\"}"),
+    (@lib.Array([@lib.Int(1L)]), "[1]"),
+    (@lib.Set([@lib.Str("only")]), "{\"set\":[\"only\"]}"),
+    (@lib.Dict([("a", @lib.Int(1L))]), "{\"a\":1}"),
+  ]
+  for c in cases {
+    assert_eq(c.0.to_json(), c.1)
+  }
 }
