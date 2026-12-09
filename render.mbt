@@ -27,6 +27,7 @@ fn trim_node(n : Node) -> String {
     Null => "null"
     Bool(b) => "bool \{b}"
     Int(i) => "int \{i}"
+    Uint(u) => "uint \{u}"
     Real(d) => "real \{real_text(d)}"
     Str(s) => "str \{s}"
     Data(b) => "data \{hex_bytes(b)}"
@@ -94,6 +95,7 @@ fn render_into(n : Node, indent : String, out : StringBuilder) -> Unit {
     Null => out.write_string("\{indent}null\n")
     Bool(b) => out.write_string("\{indent}bool \{b}\n")
     Int(i) => out.write_string("\{indent}int \{i}\n")
+    Uint(u) => out.write_string("\{indent}uint \{u}\n")
     Real(d) => out.write_string("\{indent}real \{real_text(d)}\n")
     Str(s) => out.write_string("\{indent}str \{s}\n")
     Data(b) => out.write_string("\{indent}data \{hex_bytes(b)}\n")
@@ -205,6 +207,7 @@ fn json_into(n : Node, out : StringBuilder) -> Unit {
     Null => out.write_string("null")
     Bool(b) => out.write_string(if b { "true" } else { "false" })
     Int(i) => out.write_string(i.to_string())
+    Uint(u) => out.write_string(u.to_string())
     Real(d) => out.write_string(json_double(d))
     Str(s) => json_string(s, out)
     Data(b) => {

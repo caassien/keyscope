@@ -84,6 +84,7 @@ pub(all) enum Node {
   Null
   Bool(Bool)
   Int(Int64)
+  Uint(UInt64)
   Real(Double)
   Str(String)
   Data(Bytes)
@@ -108,6 +109,7 @@ pub(all) struct Options {
 pub(all) enum Plist {
   Bool(Bool)
   Int(Int64)
+  Uint(UInt64)
   Real(Double)
   Date(Double)
   Str(String)

@@ -32,6 +32,8 @@ pub(all) enum Plist {
   Bool(Bool)
   /// A signed integer, already widened from the widest stored byte.
   Int(Int64)
+  /// An integer too large for `Int64`, which a writer stores at sixteen bytes.
+  Uint(UInt64)
   /// A real number.
   Real(Double)
   /// A date, as seconds since 2001-01-01T00:00:00Z.
@@ -144,25 +146,38 @@ fn read_int_body(
   b : Bounds,
   kind : UInt32,
   body : Int64,
-) -> (Int64, Int64) raise KeyscopeError {
+) -> Plist raise KeyscopeError {
   let nbytes = 1L << (kind & 0x0F).reinterpret_as_int()
-  if nbytes > 8L {
+  if nbytes > 16L {
     raise BadValue(field="integer width", value=nbytes)
   }
   b.require(body, nbytes, "integer")
   let mut raw = 0L
   let mut i = 0L
+  // Anything past eight bytes is kept in its low eight. A sixteen-byte value
+  // that fits in an `Int64` reads the same either way, and one that does not is
+  // reported as unsigned below rather than silently truncated to its low half.
+  let mut high_nonzero = false
+  let skip = nbytes - 8L
   while i < nbytes {
     let byte = b.bytes.at((body + i).to_int()).to_int().to_int64()
-    raw = (raw << 8) | byte
+    if i < skip && byte != 0L {
+      high_nonzero = true
+    }
+    if i >= skip {
+      raw = (raw << 8) | byte
+    }
     i = i + 1L
   }
-  if nbytes == 8L {
-    // Eight bytes is the full width: the value is already the signed bit
-    // pattern, and nothing needs shifting.
-    return (raw, body + nbytes)
+  // A value is signed only if it fits in the signed range. Eight bytes is the
+  // widest a signed integer can be, and a sixteen-byte field whose low half has
+  // its top bit set is a positive number that a signed read would turn
+  // negative: 0x8000_0010_0000_0000 is 9223372105574252544, not
+  // -9223371968135299072.
+  if nbytes > 8L && (high_nonzero || raw < 0L) {
+    return Plist::Uint(raw.reinterpret_as_uint64())
   }
-  (raw, body + nbytes)
+  Plist::Int(raw)
 }
 
 ///|
@@ -334,10 +349,9 @@ fn read_ref(
   body : Int64,
   index : Int64,
   ref_size : UInt32,
-  count : Int64,
 ) -> Int64 raise KeyscopeError {
-  if index < 0L || index >= count {
-    raise BadValue(field="object reference", value=index)
+  if index < 0L {
+    raise BadValue(field="object reference slot", value=index)
   }
   let at = body + index * ref_size.to_int64()
   b.require(at, ref_size.to_int64(), "object reference")
@@ -364,14 +378,8 @@ fn decode_scalar(b : Bounds, r : ObjRef) -> Plist raise KeyscopeError {
         9L => Plist::Bool(true)
         _ => raise Unsupported(what="plist fill byte")
       }
-    0x10U => {
-      let (v, _) = read_int_body(
-        b,
-        r.kind | r.count.to_int().reinterpret_as_uint(),
-        r.body,
-      )
-      Plist::Int(v)
-    }
+    0x10U =>
+      read_int_body(b, r.kind | r.count.to_int().reinterpret_as_uint(), r.body)
     0x20U => {
       let nbytes = 1L << r.count.to_int()
       if nbytes != 4L && nbytes != 8L {
@@ -474,7 +482,7 @@ fn checked_ref(
   ref_size : UInt32,
   count : Int64,
 ) -> Int64 raise KeyscopeError {
-  let v = read_ref(b, body, index, ref_size, count)
+  let v = read_ref(b, body, index, ref_size)
   if v < 0L || v >= count {
     raise BadValue(field="object reference", value=v)
   }

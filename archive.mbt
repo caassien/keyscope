@@ -26,6 +26,8 @@ pub(all) enum Node {
   Bool(Bool)
   /// A signed integer.
   Int(Int64)
+  /// An integer too large for `Int64`, which a writer stores at sixteen bytes.
+  Uint(UInt64)
   /// A floating-point number.
   Real(Double)
   /// A string.
@@ -287,6 +289,7 @@ fn Walker::classed_node(
       match inner {
         Plist::Real(d) => Node::Real(d)
         Plist::Int(i) => Node::Int(i)
+        Plist::Uint(u) => Node::Uint(u)
         _ => Node::Other(className=class_name)
       }
     }
@@ -437,6 +440,7 @@ fn Walker::value_node(
   match v {
     Plist::Bool(b) => Node::Bool(b)
     Plist::Int(i) => Node::Int(i)
+    Plist::Uint(u) => Node::Uint(u)
     Plist::Real(d) => Node::Real(d)
     Plist::Date(d) => Node::Date(d)
     Plist::Str(s) => Node::Str(s)
@@ -616,6 +620,7 @@ fn scalar_node(v : Plist) -> Node {
   match v {
     Plist::Bool(b) => Node::Bool(b)
     Plist::Int(i) => Node::Int(i)
+    Plist::Uint(u) => Node::Uint(u)
     Plist::Real(d) => Node::Real(d)
     Plist::Date(d) => Node::Date(d)
     Plist::Str(s) => Node::Str(s)

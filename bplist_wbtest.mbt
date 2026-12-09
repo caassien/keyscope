@@ -394,15 +394,19 @@ test "reject: an extended count that is not an integer" {
 }
 
 ///|
-/// An integer wider than eight bytes is refused.
+/// An integer wider than sixteen bytes is refused.
 ///
-/// The width is stored as a power of two in the tag's low nibble, so a nibble
-/// of 4 asks for sixteen bytes, which is wider than the `Int64` the format is
-/// defined in.
-test "reject: an integer wider than eight bytes" {
-  // A root object that is an integer object with nibble 4.
+/// The width is stored as a power of two in the tag's low nibble. Sixteen bytes
+/// is real - a writer uses it for a value that will not fit in `Int64`, and
+/// `/System/Library/Extensions` contains such files - while wider than that is
+/// not a width any writer emits.
+test "reject: an integer wider than sixteen bytes" {
+  // Nibble 5 asks for thirty-two bytes.
   let objects : Array[Array[Int32]] = [
-    [0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [
+      0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ],
   ]
   let (bytes, _) = build(objects, 0, 1)
   assert_true(
@@ -414,6 +418,29 @@ test "reject: an integer wider than eight bytes" {
       _ => false
     },
   )
+}
+
+///|
+/// A sixteen-byte integer is read, and a value past `Int64` comes out as an
+/// unsigned node rather than being truncated or refused.
+///
+/// The value is 0x8000_0010_0000_0000, which is what
+/// `AGXMetalPerfCountersExternal.plist` holds at its `Select` key and which does
+/// not fit in a signed 64-bit integer.
+test "integer: sixteen bytes is read, high values as unsigned" {
+  let objects : Array[Array[Int32]] = [
+    [
+      // tag, then exactly sixteen bytes holding 0x8000_0010_0000_0000.
+      0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x10,
+      0x00, 0x00, 0x00, 0x00,
+    ],
+  ]
+  let (bytes, _) = build(objects, 0, 1)
+  match parse_bplist(to_bytes(bytes)).objects[0] {
+    Uint(u) => assert_eq(u.to_string(), "9223372105574252544")
+    Int(i) => fail("read as a signed integer: \{i}")
+    _ => fail("read as something other than an integer")
+  }
 }
 
 ///|
