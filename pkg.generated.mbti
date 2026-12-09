@@ -1,0 +1,107 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "caassien/keyscope"
+
+// Values
+pub const BPLIST_MAGIC : UInt32 = 0x6270_6C69
+
+pub const BPLIST_VERSION : UInt32 = 0x7374_3030
+
+pub fn archive_of(Bplist) -> Archive raise KeyscopeError
+
+pub fn hex(Int64) -> String
+
+pub fn hex_bytes(Bytes) -> String
+
+pub fn parse_archive(Bytes) -> Archive raise KeyscopeError
+
+pub fn parse_bplist(Bytes) -> Bplist raise KeyscopeError
+
+// Errors
+pub suberror KeyscopeError {
+  BadMagic(magic~ : UInt32)
+  OutOfBounds(what~ : String, offset~ : Int64, size~ : Int64, limit~ : Int64)
+  Inconsistent(what~ : String, detail~ : String)
+  Unsupported(what~ : String)
+  BadValue(field~ : String, value~ : Int64)
+  LimitExceeded(what~ : String, limit~ : Int64)
+}
+pub fn KeyscopeError::to_string(Self) -> String
+
+// Types and methods
+pub(all) struct Archive {
+  version : Int64
+  archiver : String
+  root_key : String
+  root : Node
+  object_count : Int32
+}
+pub fn Archive::header(Self) -> String
+
+pub(all) struct Bounds {
+  bytes : Bytes
+  start : Int64
+  limit : Int64
+}
+pub fn Bounds::length(Self) -> Int64
+pub fn Bounds::of_bytes(Bytes) -> Self
+pub fn Bounds::read_bytes(Self, Cursor, Int64) -> (Bytes, Cursor) raise KeyscopeError
+pub fn Bounds::read_u16(Self, Cursor) -> (UInt32, Cursor) raise KeyscopeError
+pub fn Bounds::read_u32(Self, Cursor) -> (UInt32, Cursor) raise KeyscopeError
+pub fn Bounds::read_u64(Self, Cursor) -> (Int64, Cursor) raise KeyscopeError
+pub fn Bounds::read_u8(Self, Cursor) -> (UInt32, Cursor) raise KeyscopeError
+pub fn Bounds::require(Self, Int64, Int64, String) -> Unit raise KeyscopeError
+
+pub(all) struct Bplist {
+  offset_size : UInt32
+  ref_size : UInt32
+  object_count : Int64
+  root : Int64
+  objects : Array[Plist]
+}
+
+pub(all) struct Cursor {
+  pos : Int64
+  endian : Endian
+  marked : Bool
+}
+
+pub(all) enum Endian {
+  Little
+  Big
+}
+pub fn Endian::to_string(Self) -> String
+
+pub(all) enum Node {
+  Null
+  Bool(Bool)
+  Int(Int64)
+  Real(Double)
+  Str(String)
+  Data(Bytes)
+  Date(Double)
+  Uuid(String)
+  Url(String)
+  Array(Array[Node])
+  Set(Array[Node])
+  Dict(Array[(String, Node)])
+  Other(className~ : String)
+}
+pub fn Node::render(Self, String) -> String
+pub fn Node::to_json(Self) -> String
+
+pub(all) enum Plist {
+  Bool(Bool)
+  Int(Int64)
+  Real(Double)
+  Date(Double)
+  Str(String)
+  Data(Bytes)
+  Array(Array[Plist])
+  Dict(Array[(String, Plist)])
+  Uid(UInt32)
+  Null
+}
+
+// Type aliases
+
+// Traits

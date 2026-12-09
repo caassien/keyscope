@@ -1,0 +1,137 @@
+# keyscope
+
+Reads the binary property list an `NSKeyedArchiver` writes and rebuilds the
+object graph inside it, in pure MoonBit, with no Apple framework.
+
+```console
+$ keyscope archive.plist
+version 100000
+archiver NSKeyedArchiver
+root-key root
+objects 24
+
+dict
+  key count
+    int 42
+  key data
+    data deadbeef
+  key flag
+    bool true
+  key list
+    array 3
+      int 1
+      int 2
+      int 3
+    end
+  ...
+```
+
+## What this decodes
+
+A keyed archive is a `bplist00` file whose root object has a fixed shape:
+
+| Key | Holds |
+|---|---|
+| `$version` | an integer, 100000 today |
+| `$archiver` | the string `NSKeyedArchiver` |
+| `$top` | a dictionary naming the root object |
+| `$objects` | a flat array of every object, referenced by index |
+
+The flatness is the point. A Foundation collection is not nested in the file;
+it is an entry in `$objects` holding `CF$UID` back-references to other entries.
+Decoding the plist therefore yields a table, and the work here is turning that
+table into the tree the archive was made from — following references, reading
+each entry's `$class` chain, and modelling the classes Foundation actually
+writes.
+
+Nothing in the format carries a type wider than "this is a string". An
+`NSNumber` and a `__NSCFNumber` have the same tag; the concrete class lives
+only in the `$classes` array, which is why the class chain is read for every
+object rather than inferred from its tag.
+
+## What this is for
+
+This is the encoding behind:
+
+- `.nib` files — every Interface Builder file is one of these
+- `NSUserDefaults` values that hold an archived object
+- any `NSKeyedArchiver.archivedData(withRootObject:)` blob, including the ones
+  inside `.app` bundles, Xcode build artefacts and crash reports
+
+Reading them normally means calling `NSKeyedUnarchiver`, which means running on
+Apple's platforms. This library reads them anywhere MoonBit runs, including
+WASM, so an archive can be inspected on a Linux CI machine or in a browser.
+
+## Install
+
+```
+moon add caassien/keyscope
+```
+
+```moonbit nocheck
+///|
+fn main {
+  let bytes = @fs.read_file_to_bytes("archive.plist")
+  let archive = @keyscope.parse_archive(bytes)
+  println(archive.root.to_json())
+}
+```
+
+## API
+
+- `parse_archive(Bytes) -> Archive` — decode a file
+- `parse_bplist(Bytes) -> Bplist` — decode the plist alone, without interpreting
+  the archive structure; useful when the file is a plain plist and not an
+  archive
+- `Archive::root` — the decoded tree, as a `Node`
+- `Node::render(indent)` — indented text
+- `Node::to_json()` — JSON
+
+`Node` carries `Null`, `Bool`, `Int`, `Real`, `Str`, `Data`, `Date`, `Uuid`,
+`Url`, `Array` and `Dict`, plus `Other(className)` for a class this version does
+not model. The class name is kept so that an unmodelled object is visible rather
+than silently dropped.
+
+## Command line
+
+```
+keyscope [options] <file>
+
+  -j, --json     print as JSON instead of indented text
+      --header   print only the archive header, not its objects
+  -h, --help     print the banner
+```
+
+Exit codes: `0` decoded, `1` not decodable, `2` bad arguments.
+
+## Limitations, stated rather than hidden
+
+- **`NSSet` and `NSArray` are indistinguishable after decoding.** Both store
+  their members under `NS.objects` and both bridge to a Swift `Array`, so the
+  text output calls both `array`. The class name is available in the file; the
+  node type deliberately does not distinguish them, because a set has no order
+  and reporting a stored order as meaningful would be a lie.
+- **`NSNumber` loses its declared type.** The archive records whether the value
+  was stored as an integer or a real, and that is what comes out; it does not
+  record whether the original was a `CGFloat`, an `Int32` or a `Double`.
+- **Custom `NSCoding` classes are reported as `Other(className)`.** A class that
+  implements its own `encode(with:)` stores arbitrary keys under its own name;
+  decoding those needs the class's definition, which the archive does not
+  carry.
+- **This reads; it does not verify.** There is no integrity check in the format
+  and none is attempted.
+
+## Testing
+
+The fixtures in `internal/fixtures/` are written by Foundation's own
+`NSKeyedArchiver` from source in that directory, so what the tests compare
+against is Apple's writer rather than our idea of it. `expected.txt` is the
+output of `NSKeyedUnarchiver` reading those same files, and the differential
+test compares the two line for line.
+
+`make_fixtures.sh` regenerates everything and checks that two consecutive runs
+produce identical bytes before installing them.
+
+## License
+
+Apache-2.0. See `LICENSE`.

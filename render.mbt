@@ -1,0 +1,333 @@
+// Turning a decoded archive into text and into JSON.
+//
+// Two renderings of the same tree. The text one is for reading and for tests,
+// where a line-by-line diff against Foundation's own output is the whole
+// point; the JSON one is for piping into something else, and has to escape.
+
+///|
+/// Renders a node as indented plain text.
+///
+/// The shape mirrors what `NSKeyedUnarchiver` prints when it is asked to
+/// describe an archive: one node per line, nesting by two spaces, containers
+/// closed by a bare `end`. Keeping that shape means the differential test can
+/// compare the two outputs line for line instead of comparing trees.
+pub fn Node::render(self : Node, indent : String) -> String {
+  let out = StringBuilder()
+  render_into(self, indent, out)
+  out.to_string()
+}
+
+///|
+/// Renders a scalar node as a single line, for places that quote one inline.
+///
+/// A container has no single-line form worth printing, so it falls back to its
+/// kind and size.
+fn trim_node(n : Node) -> String {
+  match n {
+    Null => "null"
+    Bool(b) => "bool \{b}"
+    Int(i) => "int \{i}"
+    Real(d) => "real \{real_text(d)}"
+    Str(s) => "str \{s}"
+    Data(b) => "data \{hex_bytes(b)}"
+    Date(d) => "date \{real_text(d)}"
+    Uuid(s) => "uuid \{s}"
+    Url(s) => "url \{s}"
+    Array(a) => "array \{a.length()}"
+    Set(a) => "set \{a.length()}"
+    Dict(d) => "dict \{d.length()}"
+    Other(className~) => "other \{className}"
+  }
+}
+
+///|
+/// Orders two strings lexicographically by their UTF-16 code units.
+///
+/// `String::compare` in this toolchain orders by length first and only then by
+/// content, so `"zz" < "aaa"`. That is a usable total order but not the one a
+/// dictionary listing should have, and it is not what the expected output uses.
+/// Comparing here explicitly keeps the rendering independent of the standard
+/// library's choice.
+fn compare_keys(a : String, b : String) -> Int32 {
+  let mut i = 0
+  let an = a.length()
+  let bn = b.length()
+  while i < an && i < bn {
+    let x = a.at(i).to_int()
+    let y = b.at(i).to_int()
+    if x < y {
+      return -1
+    }
+    if x > y {
+      return 1
+    }
+    i = i + 1
+  }
+  if an < bn {
+    -1
+  } else if an > bn {
+    1
+  } else {
+    0
+  }
+}
+
+///|
+/// Copies a dictionary's entries into key order.
+///
+/// The file stores them in whatever order the writer emitted, which for a
+/// Foundation dictionary is hash order and differs between runs. Sorting is
+/// what makes the output comparable; it is done on a copy so the decoded tree
+/// keeps the order the file actually had.
+fn sorted_entries(entries : Array[(String, Node)]) -> Array[(String, Node)] {
+  let copy = entries.copy()
+  copy.sort_by(fn(a : (String, Node), b : (String, Node)) {
+    compare_keys(a.0, b.0)
+  })
+  copy
+}
+
+///|
+/// Appends one node, recursing into containers.
+fn render_into(n : Node, indent : String, out : StringBuilder) -> Unit {
+  match n {
+    Null => out.write_string("\{indent}null\n")
+    Bool(b) => out.write_string("\{indent}bool \{b}\n")
+    Int(i) => out.write_string("\{indent}int \{i}\n")
+    Real(d) => out.write_string("\{indent}real \{real_text(d)}\n")
+    Str(s) => out.write_string("\{indent}str \{s}\n")
+    Data(b) => out.write_string("\{indent}data \{hex_bytes(b)}\n")
+    Date(d) => out.write_string("\{indent}date \{real_text(d)}\n")
+    Uuid(s) => out.write_string("\{indent}uuid \{s}\n")
+    Url(s) => out.write_string("\{indent}url \{s}\n")
+    Array(items) => {
+      out.write_string("\{indent}array \{items.length()}\n")
+      for item in items {
+        render_into(item, indent + "  ", out)
+      }
+      out.write_string("\{indent}end\n")
+    }
+    Set(items) => {
+      // A set has no order, so its members are rendered sorted. Printing them
+      // in stored order would present the writer's hash order as if it were
+      // meaningful, and it differs between runs.
+      let lines : Array[String] = []
+      for item in items {
+        lines.push(trim_node(item))
+      }
+      let copy = lines.copy()
+      copy.sort_by(fn(a : String, b : String) { compare_keys(a, b) })
+      out.write_string("\{indent}set \{items.length()}\n")
+      for line in copy {
+        out.write_string("\{indent}  element \{line}\n")
+      }
+      out.write_string("\{indent}end\n")
+    }
+    Dict(entries) => {
+      out.write_string("\{indent}dict\n")
+      for pair in sorted_entries(entries) {
+        out.write_string("\{indent}  key \{pair.0}\n")
+        render_into(pair.1, indent + "    ", out)
+      }
+      out.write_string("\{indent}end\n")
+    }
+    Other(className~) => out.write_string("\{indent}other \{className}\n")
+  }
+}
+
+///|
+/// Formats a real number without losing the distinction between 1 and 1.0.
+///
+/// `Double::to_string` in the standard library prints an integral value as
+/// `1`, which would make a real indistinguishable from an integer in the
+/// text output. The trailing `.0` is added back so the two stay separable.
+fn real_text(d : Double) -> String {
+  // `Double::to_string` prints negative zero as "0", dropping the sign, so the
+  // sign is taken from the bit pattern instead of from the text. This is not a
+  // cosmetically important distinction in general, but it is a visible one: an
+  // archive can hold -0.0, Foundation reports it as -0.0, and a decoder that
+  // prints 0.0 is reporting a different number.
+  let negative_zero = d == 0.0 &&
+    d.reinterpret_as_uint64().reinterpret_as_int64() < 0L
+  if negative_zero {
+    return "-0.0"
+  }
+  let s = d.to_string()
+  // Every character that would mean "this already carries a fraction, an
+  // exponent, or is nan/inf" is ASCII, so the scan is over bytes. Note that
+  // `String::at` yields a `UInt16`, not a `Char`: comparing it against a
+  // character literal is a type error, and comparing it against a number is
+  // the only form that works.
+  let mut i = 0
+  while i < s.length() {
+    let c = s.at(i).to_int()
+    if c == 0x2E || c == 0x65 || c == 0x45 || c == 0x6E || c == 0x4E {
+      return s
+    }
+    i = i + 1
+  }
+  s + ".0"
+}
+
+///|
+/// Renders bytes as lowercase hex with no separators.
+pub fn hex_bytes(b : Bytes) -> String {
+  let digits : Array[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  ]
+  let out = StringBuilder()
+  for i in 0..<b.length() {
+    let v = b.at(i).to_int()
+    out.write_char(digits[v >> 4])
+    out.write_char(digits[v & 0x0F])
+  }
+  out.to_string()
+}
+
+///|
+/// Renders a node as JSON.
+///
+/// Types a JSON value cannot carry are tagged rather than flattened: a date is
+/// an object with a `date` field holding seconds since the reference epoch, and
+/// binary data is an object with a `data` field holding hex. Turning a date
+/// into a bare number would make it indistinguishable from one, and there is no
+/// byte string in JSON at all.
+pub fn Node::to_json(self : Node) -> String {
+  let out = StringBuilder()
+  json_into(self, out)
+  out.to_string()
+}
+
+///|
+/// Appends a node as JSON, recursing into containers.
+fn json_into(n : Node, out : StringBuilder) -> Unit {
+  match n {
+    Null => out.write_string("null")
+    Bool(b) => out.write_string(if b { "true" } else { "false" })
+    Int(i) => out.write_string(i.to_string())
+    Real(d) => out.write_string(json_double(d))
+    Str(s) => json_string(s, out)
+    Data(b) => {
+      out.write_string("{\"data\":")
+      json_string(hex_bytes(b), out)
+      out.write_string("}")
+    }
+    Date(d) => {
+      out.write_string("{\"date\":")
+      out.write_string(json_double(d))
+      out.write_string("}")
+    }
+    Uuid(s) => {
+      out.write_string("{\"uuid\":")
+      json_string(s, out)
+      out.write_string("}")
+    }
+    Url(s) => {
+      out.write_string("{\"url\":")
+      json_string(s, out)
+      out.write_string("}")
+    }
+    Set(items) => {
+      // A JSON array is the only shape available; the members are sorted so the
+      // output is stable, and the wrapping object says it was a set.
+      out.write_string("{\"set\":[")
+      for i in 0..<items.length() {
+        if i > 0 {
+          out.write_string(",")
+        }
+        json_into(items[i], out)
+      }
+      out.write_string("]}")
+    }
+    Array(items) => {
+      out.write_string("[")
+      for i in 0..<items.length() {
+        if i > 0 {
+          out.write_string(",")
+        }
+        json_into(items[i], out)
+      }
+      out.write_string("]")
+    }
+    Dict(entries) => {
+      out.write_string("{")
+      let sorted = sorted_entries(entries)
+      for i in 0..<sorted.length() {
+        if i > 0 {
+          out.write_string(",")
+        }
+        json_string(sorted[i].0, out)
+        out.write_string(":")
+        json_into(sorted[i].1, out)
+      }
+      out.write_string("}")
+    }
+    Other(className~) => {
+      out.write_string("{\"unmodelledClass\":")
+      json_string(className, out)
+      out.write_string("}")
+    }
+  }
+}
+
+///|
+/// Formats a double for JSON.
+///
+/// JSON has no way to write a non-finite number, so those become null, which is
+/// the conventional mapping. An integral value keeps its `.0` so that a reader
+/// can still tell a real from an integer.
+fn json_double(d : Double) -> String {
+  if d != d {
+    return "null"
+  }
+  if d == 1.0 / 0.0 || d == -1.0 / 0.0 {
+    return "null"
+  }
+  real_text(d)
+}
+
+///|
+/// Writes a JSON string literal, escaping what RFC 8259 requires.
+///
+/// Control characters below 0x20 have no literal form in JSON and must be
+/// written as `\u00XX`. A lone surrogate cannot appear in a MoonBit string, so
+/// only the range and the two quote characters and the backslash need handling.
+fn json_string(s : String, out : StringBuilder) -> Unit {
+  let digits : Array[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+  ]
+  out.write_char('"')
+  for i in 0..<s.length() {
+    // `String::at` yields the UTF-16 code unit, so the escapes below are the
+    // code points themselves: they are all ASCII, where the two coincide.
+    let c = s.at(i).to_int()
+    if c == 0x22 {
+      out.write_string("\\\"")
+    } else if c == 0x5C {
+      out.write_string("\\\\")
+    } else if c == 0x0A {
+      out.write_string("\\n")
+    } else if c == 0x0D {
+      out.write_string("\\r")
+    } else if c == 0x09 {
+      out.write_string("\\t")
+    } else if c == 0x08 {
+      out.write_string("\\b")
+    } else if c == 0x0C {
+      out.write_string("\\f")
+    } else if c < 0x20 {
+      out.write_string("\\u00")
+      out.write_char(digits[c >> 4])
+      out.write_char(digits[c & 0x0F])
+    } else {
+      out.write_char(c.unsafe_to_char())
+    }
+  }
+  out.write_char('"')
+}
+
+///|
+/// Renders the header an archive declares about itself.
+pub fn Archive::header(self : Archive) -> String {
+  "version \{self.version}\narchiver \{self.archiver}\nroot-key \{self.root_key}\nobjects \{self.object_count}\n"
+}

@@ -1,0 +1,122 @@
+== classes.plist
+dict
+  key date
+    date 0.0
+  key empty
+    data 
+  key later
+    date 7200.5
+  key null
+    null
+  key set
+    set 1
+      element str only
+    end
+  key url
+    url https://example.invalid/a?b=c
+  key uuid
+    uuid 6f9619ff-8b86-d011-b42d-00c04fc964ff
+end
+== collections.plist
+dict
+  key deep
+    array 1
+      array 1
+        array 1
+          dict
+            key x
+              int 1
+            key y
+              array 0
+              end
+          end
+        end
+      end
+    end
+  key emptyArray
+    array 0
+    end
+  key emptyDict
+    dict
+    end
+  key first
+    array 1
+      str shared
+    end
+  key second
+    array 1
+      str shared
+    end
+end
+== numbers.plist
+array 22
+  int 0
+  int 1
+  int -1
+  int 127
+  int -128
+  int 255
+  int 256
+  int -256
+  int 65535
+  int -65536
+  int 4294967295
+  int -4294967296
+  int 9223372036854775807
+  int -9223372036854775808
+  real 1.5
+  real -2.25
+  real 0.25
+  real -0.0
+  real 100.0
+  real 1.5
+  bool false
+  bool true
+end
+== root_array.plist
+array 3
+  int 1
+  str two
+  real 3.5
+end
+== root_string.plist
+str just a string
+== sample.plist
+dict
+  key count
+    int 42
+  key data
+    data deadbeef
+  key flag
+    bool true
+  key list
+    array 3
+      int 1
+      int 2
+      int 3
+    end
+  key name
+    str keyscope
+  key nested
+    dict
+      key a
+        int 1
+      key b
+        str two
+    end
+  key ratio
+    real 1.5
+end
+== strings.plist
+array 10
+  str 
+  str a
+  str xxxxxxxxxxxxxx
+  str yyyyyyyyyyyyyyy
+  str zzzzzzzzzzzzzzzz
+  str wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
+  str café
+  str 日本語テキスト
+  str 🎛️🔬
+  str ascii then 🎛️ then ascii
+end
