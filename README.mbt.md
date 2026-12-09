@@ -106,11 +106,10 @@ Exit codes: `0` decoded, `1` not decodable, `2` bad arguments.
 
 ## Limitations, stated rather than hidden
 
-- **`NSSet` and `NSArray` are indistinguishable after decoding.** Both store
-  their members under `NS.objects` and both bridge to a Swift `Array`, so the
-  text output calls both `array`. The class name is available in the file; the
-  node type deliberately does not distinguish them, because a set has no order
-  and reporting a stored order as meaningful would be a lie.
+- **A set's member order is not meaningful.** `Node::Set` keeps a set distinct
+  from an array, and its members are printed sorted: the file stores them in
+  hash order, which differs between runs, so presenting that order as if it
+  carried information would be wrong.
 - **`NSNumber` loses its declared type.** The archive records whether the value
   was stored as an integer or a real, and that is what comes out; it does not
   record whether the original was a `CGFloat`, an `Int32` or a `Double`.
@@ -131,6 +130,26 @@ test compares the two line for line.
 
 `make_fixtures.sh` regenerates everything and checks that two consecutive runs
 produce identical bytes before installing them.
+
+The fixtures prove the decoder agrees with Apple's writer on real files; they
+do not show which decision produced that agreement. `bplist_wbtest.mbt` builds
+malformed files instead — a count that is not an integer, an integer wider than
+eight bytes, a reference past the end of the table — so each rejection is
+exercised rather than assumed.
+
+Eight mutations were applied to the decoder to check that the tests are not
+decorative, and each one broke at least one test:
+
+| Mutation | Caught by |
+|---|---|
+| ASCII string length doubled | the differential test |
+| sign extension applied at every integer width | `numbers.plist` |
+| a UID's width taken from its low nibble as a value | the UID width test |
+| `$class` recorded as the instance's index | the shared-class test |
+| dictionary keys read as text instead of followed | the key-resolution test |
+| UUID bytes reversed | `classes.plist` |
+| the `-0.0` sign dropped | `numbers.plist` |
+| keys sorted with `String::compare` instead of byte order | `sample.plist` |
 
 ## License
 
