@@ -224,3 +224,18 @@ test "render: every node type has a JSON form" {
     assert_eq(c.0.to_json(), c.1)
   }
 }
+
+///|
+/// A single-root archive's header is what it always was.
+///
+/// The extra lines that describe multiple roots and `$top` scalars must not
+/// appear when there is one root and no scalars, or every ordinary archive's
+/// header would grow noise.
+test "cli: an ordinary header has no multi-root lines" {
+  let a = @lib.parse_archive(fixture("sample.plist"))
+  let h = a.header()
+  assert_false(h.contains("roots "), msg=h)
+  assert_false(h.contains("top "), msg=h)
+  // Exactly the four lines.
+  assert_eq(h.split("\n").length(), 5)
+}

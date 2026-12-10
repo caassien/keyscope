@@ -367,5 +367,23 @@ fn json_string(s : String, out : StringBuilder) -> Unit {
 ///|
 /// Renders the header an archive declares about itself.
 pub fn Archive::header(self : Archive) -> String {
-  "version \{self.version}\narchiver \{self.archiver}\nroot-key \{self.root_key}\nobjects \{self.object_count}\n"
+  let out = StringBuilder()
+  out.write_string("version \{self.version}\n")
+  out.write_string("archiver \{self.archiver}\n")
+  out.write_string("root-key \{self.root_key}\n")
+  // `root-key` names the first root. Say so when there are more, rather than
+  // letting a reader assume the archive held one object.
+  if self.roots.length() > 1 {
+    out.write_string("roots \{self.roots.length()}\n")
+    for pair in self.roots {
+      out.write_string("root \{pair.0}\n")
+    }
+  }
+  out.write_string("objects \{self.object_count}\n")
+  // `$top`'s scalars are not objects; they are version numbers and counters.
+  // Listing them keeps the header from looking smaller than the file is.
+  for pair in self.top {
+    out.write_string("top \{pair.0} \{pair.1}\n")
+  }
+  out.to_string()
 }
