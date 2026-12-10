@@ -237,5 +237,5 @@ test "cli: an ordinary header has no multi-root lines" {
   assert_false(h.contains("roots "), msg=h)
   assert_false(h.contains("top "), msg=h)
   // Exactly the four lines.
-  assert_eq(h.split("\n").length(), 5)
+  assert_eq(h.split("\n").count(), 5)
 }
