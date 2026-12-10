@@ -351,22 +351,48 @@ test "reject: a reference to an object that is not in the table" {
 }
 
 ///|
-/// A trace with no `$objects` key is refused by name.
+/// An archive with no `$objects` key is refused, and the message names the key.
+///
+/// This was written with `detail.contains("$objects") || what == "archive"`,
+/// and the second half made it unable to fail: `what == "archive"` is true of
+/// several rejections that have nothing to do with `$objects`, so the test
+/// passed even when the wrong key was reported. Asserting the field name and
+/// the message separately is what pins it down.
 test "reject: an archive missing $objects" {
   // Drop the `$objects` pair from the root dictionary, leaving three keys.
   let objects : Array[Array[Int32]] = minimal_archive_objects()
   objects[0] = dict_obj([1, 2, 3], [5, 6, 7], 1)
   let (bytes, _) = build(objects, 0, 1)
-  assert_true(
-    try {
-      let _ = parse_archive(to_bytes(bytes))
-      false
-    } catch {
-      Inconsistent(what~, detail~) =>
-        detail.contains("$objects") || what == "archive"
-      _ => false
-    },
-  )
+  let message = try {
+    let _ = parse_archive(to_bytes(bytes))
+    ""
+  } catch {
+    Inconsistent(what~, detail~) => "\{what}: \{detail}"
+    e => "wrong error: \{e.to_string()}"
+  }
+  assert_eq(message, "archive: $objects is missing")
+}
+
+///|
+/// The sibling check: a `$objects` that is present but not an array is
+/// reported against `$objects`, not against the archive.
+///
+/// The two rejections share a word, so a test that accepted either would not
+/// distinguish a reader that looks for the key from one that only checks its
+/// type.
+test "reject: $objects that is not an array" {
+  let objects : Array[Array[Int32]] = minimal_archive_objects()
+  // Replace the `$objects` value (object 10, the array) with a string.
+  objects[10] = ascii("not an array")
+  let (bytes, _) = build(objects, 0, 1)
+  let message = try {
+    let _ = parse_archive(to_bytes(bytes))
+    ""
+  } catch {
+    Inconsistent(what~, detail~) => "\{what}: \{detail}"
+    e => "wrong error: \{e.to_string()}"
+  }
+  assert_eq(message, "$objects: not an array")
 }
 
 ///|
@@ -555,4 +581,106 @@ test "reject: an object count the table cannot hold" {
       _ => false
     },
   )
+}
+
+///|
+/// A `$top` holding a scalar beside a reference reports the reference's key as
+/// the root, and keeps the scalar as metadata.
+///
+/// This is the Interface Builder layout: `IB.systemFontUpdateVersion` is a
+/// plain integer sitting next to `IB.objectdata`. A reader that took the first
+/// entry accepted that integer as a root index and reported the version's name
+/// as the root key while rendering the object data, so the header and the tree
+/// described different things.
+test "graph: a scalar in $top is metadata, not a root" {
+  // 0 header, 1 "$version", 2 "$archiver", 3 "$top", 4 "$objects",
+  // 5 100000, 6 "NSKeyedArchiver", 7 $top dict, 8 "IB.version", 9 7,
+  // 10 "IB.objectdata", 11 uid 0, 12 $objects, 13 "payload"
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 12], 1),
+    ascii("$version"),
+    ascii("$archiver"),
+    ascii("$top"),
+    ascii("$objects"),
+    int_obj(100000),
+    ascii("NSKeyedArchiver"),
+    // $top = { "IB.version": 7, "IB.objectdata": uid 0 }. The 7 is a bare
+    // integer, not a reference. If the reader treated it as an index it would
+    // have to be within the table, so the assertion below ("root is
+    // IB.objectdata") is what catches that, not the value itself.
+    dict_obj([8, 10], [9, 11], 1),
+    ascii("IB.version"),
+    int_obj(7),
+    ascii("IB.objectdata"),
+    uid_obj(0),
+    array_obj([13], 1),
+    ascii("payload"),
+  ]
+  let (bytes, _) = build(objects, 0, 1)
+  let a = parse_archive(to_bytes(bytes))
+  assert_eq(a.root_key, "IB.objectdata")
+  assert_eq(a.root.render(""), "str payload\n")
+  assert_eq(a.roots.length(), 1)
+  assert_eq(a.top.length(), 1)
+  assert_eq(a.top[0].0, "IB.version")
+  assert_eq(a.top[0].1, "7")
+}
+
+///|
+/// A `$top` holding several references keeps all of them.
+///
+/// `com.apple.networkextension.plist` puts four there. Reporting only the first
+/// would report a quarter of the file.
+test "graph: every reference in $top is a root" {
+  // $top = { "a": uid 0, "b": uid 1 }, $objects = ["first", "second"]
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 12], 1), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    dict_obj([8, 9], [10, 11], 1), // 7  $top = {a: uid 0, b: uid 1}
+    ascii("a"), // 8
+    ascii("b"), // 9
+    uid_obj(0), // 10
+    uid_obj(1), // 11
+    array_obj([12, 13], 1), // 12  $objects
+    ascii("first"), // 13
+    ascii("second"), // 14
+  ]
+  // The array has to point at 13 and 14, so rebuild it with both.
+  let fixed : Array[Array[Int32]] = objects.copy()
+  fixed[12] = array_obj([13, 14], 1)
+  let (bytes, _) = build(fixed, 0, 1)
+  let a = parse_archive(to_bytes(bytes))
+  assert_eq(a.roots.length(), 2, msg="both roots should be kept")
+  assert_eq(a.roots[0].0, "a")
+  assert_eq(a.roots[0].1.render(""), "str first\n")
+  assert_eq(a.roots[1].0, "b")
+  assert_eq(a.roots[1].1.render(""), "str second\n")
+}
+
+///|
+/// The `$null` sentinel at `$objects[0]` decodes to null.
+test "graph: the nil sentinel decodes to null" {
+  // $top = { root: uid 0 }; $objects = ["$null"]
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 10], 1), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    dict_obj([8], [9], 1), // 7
+    ascii("root"), // 8
+    uid_obj(0), // 9
+    array_obj([11], 1), // 10
+    ascii("$null"), // 11
+  ]
+  let (bytes, _) = build(objects, 0, 1)
+  let a = parse_archive(to_bytes(bytes))
+  assert_eq(a.root.render(""), "null\n")
 }

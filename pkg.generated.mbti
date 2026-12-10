@@ -42,6 +42,8 @@ pub(all) struct Archive {
   archiver : String
   root_key : String
   root : Node
+  roots : Array[(String, Node)]
+  top : Array[(String, String)]
   object_count : Int32
 }
 pub fn Archive::header(Self) -> String
@@ -67,9 +69,11 @@ pub(all) enum Node {
   Url(String)
   Array(Array[Node])
   Set(Array[Node])
-  Dict(Array[(String, Node)])
+  Dict(Array[(Node, Node)])
   Other(className~ : String)
 }
+pub fn Node::dict_get(Self, String) -> Self?
+pub fn Node::dict_keys(Self) -> Array[String]
 pub fn Node::render(Self, String) -> String
 pub fn Node::to_json(Self) -> String
 

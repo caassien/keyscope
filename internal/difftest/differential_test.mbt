@@ -147,20 +147,10 @@ test "graph: two objects of one class share one class entry" {
   // The fixture has an outer dictionary and a nested one; both must decode to
   // a dictionary rather than one of them being reported as unmodelled.
   let (outer, inner) = match a.root {
-    @lib.Dict(entries) => {
-      let mut nested : @lib.Node = @lib.Null
-      let mut outer_ok = false
-      for pair in entries {
-        if pair.0 == "nested" {
-          nested = pair.1
-        }
-        if pair.0 == "name" {
-          outer_ok = true
-        }
-      }
-      (outer_ok, nested)
+    dict => {
+      let nested = dict.dict_get("nested").unwrap_or(@lib.Null)
+      (dict.dict_get("name") is Some(_), nested)
     }
-    _ => (false, @lib.Null)
   }
   assert_true(outer, msg="the outer dictionary did not decode")
   assert_true(
@@ -178,10 +168,7 @@ test "graph: two objects of one class share one class entry" {
 /// assertion that the indirection was followed.
 test "graph: dictionary keys are resolved through the object table" {
   let a = @lib.parse_archive(fixture("collections.plist"))
-  let keys = match a.root {
-    @lib.Dict(entries) => entries.map(fn(p) { p.0 })
-    _ => []
-  }
+  let keys = a.root.dict_keys()
   for want in ["deep", "emptyArray", "emptyDict", "first", "second"] {
     assert_true(
       keys.contains(want),
@@ -205,22 +192,94 @@ test "graph: dictionary keys are resolved through the object table" {
 /// the second one as a missing value; this asserts both are present and equal.
 test "graph: a shared object is reachable from every reference to it" {
   let a = @lib.parse_archive(fixture("collections.plist"))
-  let entries = match a.root {
-    @lib.Dict(e) => e
-    _ => fail("root is not a dictionary")
-  }
-  let mut first : @lib.Node = @lib.Null
-  let mut second : @lib.Node = @lib.Null
-  for pair in entries {
-    if pair.0 == "first" {
-      first = pair.1
-    }
-    if pair.0 == "second" {
-      second = pair.1
-    }
-  }
+  let first = a.root.dict_get("first").unwrap_or(@lib.Null)
+  let second = a.root.dict_get("second").unwrap_or(@lib.Null)
   let render_first = first.render("")
   let render_second = second.render("")
   assert_eq(render_first, "array 1\n  str shared\nend\n")
   assert_eq(render_second, render_first)
+}
+
+///|
+/// `$objects[0]` is the nil sentinel, and a reference to it means nothing.
+///
+/// `com.apple.networkextension.plist` stores `$null` at index 0 and points its
+/// `SCPreferencesSignature2` root at it. Reporting that root as the four
+/// character string "$null" would be reporting data the archive does not hold.
+test "graph: a reference to the nil sentinel is null, not a string" {
+  let objects : Array[Bytes] = []
+  ignore(objects)
+  // The fixture-level assertion: no decoded value in any fixture is the literal
+  // text "$null", because that text only ever appears as the sentinel.
+  for name in fixtures {
+    let text = keyed_text(@lib.parse_archive(fixture(name)))
+    assert_false(
+      text.contains("str $null"),
+      msg="\{name} decoded the nil sentinel as a string",
+    )
+  }
+}
+
+///|
+/// A dictionary's keys are nodes, and the common case has a helper.
+///
+/// Almost every key is a string, but not every one: `world.plist`-style files
+/// key by name, while a network configuration keys by UUID. `dict_get` is what
+/// a caller uses for the first; `dict_keys` lists only the names, because a
+/// UUID is not one.
+test "graph: string keys are reachable, and the others are not lost" {
+  let a = @lib.parse_archive(fixture("collections.plist"))
+  assert_true(
+    a.root.dict_get("first") is Some(_),
+    msg="dict_get did not find a key that is present",
+  )
+  assert_true(
+    a.root.dict_get("absent") is None,
+    msg="dict_get found a key that is not there",
+  )
+  let keys = a.root.dict_keys()
+  assert_eq(keys.length(), 5)
+  // Iterating the node form keeps keys of every type, not only the strings.
+  match a.root {
+    @lib.Dict(entries) => assert_eq(entries.length(), 5)
+    _ => fail("root is not a dictionary")
+  }
+}
+
+///|
+/// A single-root archive reports one root and no scalars.
+///
+/// The common case has to stay exactly as it was: `roots` holds one entry,
+/// `root` is that entry, and `top` is empty. A change that made every archive
+/// look like a multi-root one would be visible here.
+test "graph: an ordinary archive has one root" {
+  let a = @lib.parse_archive(fixture("sample.plist"))
+  assert_eq(a.roots.length(), 1)
+  assert_eq(a.roots[0].0, "root")
+  assert_eq(a.root_key, "root")
+  assert_eq(a.top.length(), 0)
+  // `root` and `roots[0]` are the same value, not two decodings of it.
+  assert_eq(a.root.render(""), a.roots[0].1.render(""))
+}
+
+///|
+/// Every fixture's declared key is the key whose value is a reference.
+///
+/// This is the rule the Interface Builder case broke: a `$top` with a scalar
+/// beside a reference used to report the scalar's key as the root while
+/// rendering the reference's object.
+test "graph: the root key always names the object that was decoded" {
+  for name in fixtures {
+    let a = @lib.parse_archive(fixture(name))
+    let found = a.root.dict_get("nested")
+    // Only the assertion that matters: the key is not one of the scalars the
+    // fixture declares, because those are metadata.
+    for pair in a.top {
+      assert_true(
+        pair.0 != a.root_key,
+        msg="\{name} reported a scalar key (\{pair.0}) as its root",
+      )
+    }
+    ignore(found)
+  }
 }

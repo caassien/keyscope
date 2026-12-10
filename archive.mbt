@@ -45,25 +45,93 @@ pub(all) enum Node {
   /// A set, whose members have no meaningful order.
   Set(Array[Node])
   /// A dictionary, in file order.
-  Dict(Array[(String, Node)])
+  ///
+  /// Keys are nodes rather than strings because a keyed archive's keys are
+  /// objects like any other. Almost always they are strings, but
+  /// `com.apple.networkextension.plist` keys a dictionary by `NSUUID`, and a
+  /// model that could only hold string keys rejected the whole file. Use
+  /// `dict_get` for the common case.
+  Dict(Array[(Node, Node)])
   /// Anything the decoder does not model, carrying the class name it declared
   /// so the caller can still see what was there.
   Other(className~ : String)
 }
 
 ///|
-/// What a keyed archive declared about itself, plus its root object.
+/// What a keyed archive declared about itself, plus its roots.
 pub(all) struct Archive {
   /// `$version`, normally 100000.
   version : Int64
   /// `$archiver`, normally "NSKeyedArchiver".
   archiver : String
-  /// The key the root was stored under in `$top`, normally "root".
+  /// The key of the first root, normally "root".
   root_key : String
-  /// The decoded root object.
+  /// The first root object. Equal to `roots[0].1`.
   root : Node
+  /// Every root, in the order `$top` listed them.
+  ///
+  /// `$top` holds one entry for a document archived with
+  /// `archivedData(withRootObject:)`, but it is not limited to one. A
+  /// `com.apple.networkextension` preferences file puts six entries there —
+  /// `Version`, `Generation`, `SCPreferencesSignature2`, `Index` and two
+  /// per-configuration UUIDs — and four of them are references to real objects.
+  /// Reporting only the first would be reporting a quarter of the file, so they
+  /// are all kept.
+  ///
+  /// A scalar value in `$top` is metadata rather than a root and is skipped; it
+  /// appears in `top` instead.
+  roots : Array[(String, Node)]
+  /// Scalars `$top` declared, as key/value text.
+  ///
+  /// These are version numbers and generation counters, not objects. They are
+  /// kept because a caller comparing two archives may care that they differ,
+  /// and because dropping them silently would make `$top` look smaller than it
+  /// is.
+  top : Array[(String, String)]
   /// Number of entries in `$objects`.
   object_count : Int32
+}
+
+///|
+/// Looks a key up in a dictionary, matching string keys by value.
+///
+/// This is the common case: almost every key in an archive is a string. It
+/// returns `None` for a key that is not present and for a dictionary whose keys
+/// are not strings.
+pub fn Node::dict_get(self : Node, key : String) -> Node? {
+  match self {
+    Dict(entries) => {
+      for pair in entries {
+        match pair.0 {
+          Str(k) => if k == key { return Some(pair.1) }
+          _ => ()
+        }
+      }
+      None
+    }
+    _ => None
+  }
+}
+
+///|
+/// The keys of a dictionary that are strings, in stored order.
+///
+/// A key of any other type is left out, because this returns names and a UUID
+/// key is not one.
+pub fn Node::dict_keys(self : Node) -> Array[String] {
+  match self {
+    Dict(entries) => {
+      let out : Array[String] = []
+      for pair in entries {
+        match pair.0 {
+          Str(k) => out.push(k)
+          _ => ()
+        }
+      }
+      out
+    }
+    _ => []
+  }
 }
 
 ///|
@@ -109,24 +177,47 @@ pub fn archive_of(bplist : Bplist) -> Archive raise KeyscopeError {
     None => raise Inconsistent(what="archive", detail="$top is missing")
     Some(_) => raise Inconsistent(what="$top", detail="not a dictionary")
   }
-  // `$top` normally holds one entry, conventionally "root". Reading the name
-  // rather than assuming it keeps an archive whose author chose another key
-  // working, which Foundation allows.
-  let mut root_key = "root"
-  let mut root_index = 0L
+  // `$top` normally holds one entry, conventionally "root", and reading the
+  // name rather than assuming it keeps an archive whose author chose another
+  // key working.
+  //
+  // It is not limited to one entry, in either direction.
+  //
+  // It can hold a scalar beside a reference: an Interface Builder file stores
+  // `IB.systemFontUpdateVersion` next to `IB.objectdata`, and the version is a
+  // plain integer. Accepting a plain integer as a root index made that file
+  // report the *version* as its root key while rendering the object data, so
+  // the header and the tree disagreed about what the archive was.
+  //
+  // It can also hold several references. A `com.apple.networkextension`
+  // preferences file puts four there. Those are all roots and all are kept.
   if top_map.length() == 0 {
     raise Inconsistent(what="$top", detail="is empty")
   }
-  let (k, v) = top_map[0]
-  root_key = k
-  root_index = match v {
-    Plist::Uid(u) => u.to_int64()
-    Plist::Int(i) => i
-    _ =>
-      raise Inconsistent(what="$top", detail="the root reference is not a UID")
+  let root_entries : Array[(String, Int64)] = []
+  let scalars : Array[(String, String)] = []
+  for pair in top_map {
+    match pair.1 {
+      Plist::Uid(u) => {
+        let at = u.to_int64()
+        if at < 0L || at >= objects.length().to_int64() {
+          raise BadValue(field="root object index", value=at)
+        }
+        root_entries.push((pair.0, at))
+      }
+      Plist::Int(i) => scalars.push((pair.0, i.to_string()))
+      Plist::Str(sv) => scalars.push((pair.0, sv))
+      Plist::Real(d) => scalars.push((pair.0, d.to_string()))
+      Plist::Bool(b) => scalars.push((pair.0, b.to_string()))
+      _ =>
+        raise Inconsistent(
+          what="$top",
+          detail="entry \{pair.0} is neither a reference nor a scalar",
+        )
+    }
   }
-  if root_index < 0L || root_index >= objects.length().to_int64() {
-    raise BadValue(field="root object index", value=root_index)
+  if root_entries.length() == 0 {
+    raise Inconsistent(what="$top", detail="names no object to decode")
   }
   // Collect the class table once. Every object that has a `$class` names one,
   // and every class entry lists the chain, so both maps are built up front.
@@ -149,12 +240,18 @@ pub fn archive_of(bplist : Bplist) -> Archive raise KeyscopeError {
     }
   }
   let walker = Walker::{ objects, classes, depth_limit: 512, }
-  let root = walker.node_at(root_index, 0)
+  let roots : Array[(String, Node)] = []
+  for entry in root_entries {
+    roots.push((entry.0, walker.node_at(entry.1, 0)))
+  }
+  let (first_key, first_root) = roots[0]
   Archive::{
     version,
     archiver,
-    root_key,
-    root,
+    root_key: first_key,
+    root: first_root,
+    roots,
+    top: scalars,
     object_count: objects.length(),
   }
 }
@@ -245,6 +342,20 @@ fn Walker::node_at(
     raise BadValue(field="object reference", value=index)
   }
   let value = self.objects[index.to_int()]
+  // `$objects[0]` is the nil sentinel. It is the string "$null", and a
+  // reference to it means "nothing", not "the string $null" - the distinction
+  // matters because an archived dictionary value that was nil comes back as
+  // this reference, and reporting it as a four-character string would be
+  // reporting data the archive does not hold.
+  //
+  // Only index 0 is treated this way. A "$null" string stored at any other
+  // index is a string the archive really contains.
+  if index == 0L {
+    match value {
+      Plist::Str(s) => if s == "$null" { return Node::Null }
+      _ => ()
+    }
+  }
   // A dictionary carrying `$class` is a real object; one without is a plain
   // plist dictionary, which a keyed archive uses for dates and other wrappers.
   match value {
@@ -406,10 +517,14 @@ fn Walker::classed_node(
         detail="\{keys.length()} keys against \{vals.length()} values",
       )
     }
-    let out : Array[(String, Node)] = []
+    let out : Array[(Node, Node)] = []
     for i in 0..<keys.length() {
-      let k = self.key_text(keys[i], depth + 1)
-      out.push((k, self.reference_node(vals[i], depth + 1)))
+      out.push(
+        (
+          self.reference_node(keys[i], depth + 1),
+          self.reference_node(vals[i], depth + 1),
+        ),
+      )
     }
     return Node::Dict(out)
   }
@@ -423,9 +538,9 @@ fn Walker::plain_dict(
   entries : Array[(String, Plist)],
   depth : Int32,
 ) -> Node raise KeyscopeError {
-  let out : Array[(String, Node)] = []
+  let out : Array[(Node, Node)] = []
   for pair in entries {
-    out.push((pair.0, self.value_node(pair.1, depth + 1)))
+    out.push((Node::Str(pair.0), self.value_node(pair.1, depth + 1)))
   }
   Node::Dict(out)
 }
@@ -468,28 +583,6 @@ fn Walker::reference_node(
   match v {
     Plist::Uid(u) => self.node_at(u.to_int64(), depth)
     _ => self.value_node(v, depth)
-  }
-}
-
-///|
-/// Renders a dictionary key, which is itself a reference to a string object.
-fn Walker::key_text(
-  self : Walker,
-  v : Plist,
-  depth : Int32,
-) -> String raise KeyscopeError {
-  match v {
-    Plist::Str(s) => s
-    Plist::Uid(u) =>
-      match self.node_at(u.to_int64(), depth) {
-        Node::Str(s) => s
-        _ =>
-          raise Inconsistent(
-            what="dictionary key",
-            detail="object \{u.reinterpret_as_int()} is not a string",
-          )
-      }
-    _ => raise Inconsistent(what="dictionary key", detail="not a string")
   }
 }
 

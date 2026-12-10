@@ -167,6 +167,10 @@ test "render: every node type has a text form" {
     (@lib.Bool(true), "bool true\n"),
     (@lib.Bool(false), "bool false\n"),
     (@lib.Int(-7L), "int -7\n"),
+    // An unsigned value stays distinguishable from a signed one, because the
+    // whole reason `Uint` exists is that a sixteen-byte integer can exceed what
+    // an `Int64` holds.
+    (@lib.Uint(9223372105574252544UL), "uint 9223372105574252544\n"),
     (@lib.Real(2.5), "real 2.5\n"),
     // An integral real keeps its point, so it stays distinguishable from int.
     (@lib.Real(3.0), "real 3.0\n"),
@@ -185,7 +189,7 @@ test "render: every node type has a text form" {
       "set 2\n  element str a\n  element str b\nend\n",
     ),
     (
-      @lib.Dict([("b", @lib.Int(2L)), ("a", @lib.Int(1L))]),
+      @lib.Dict([(@lib.Str("b"), @lib.Int(2L)), (@lib.Str("a"), @lib.Int(1L))]),
       "dict\n  key a\n    int 1\n  key b\n    int 2\nend\n",
     ),
   ]
@@ -202,6 +206,9 @@ test "render: every node type has a JSON form" {
     (@lib.Null, "null"),
     (@lib.Bool(true), "true"),
     (@lib.Int(-7L), "-7"),
+    // JSON has one number type, but the digits still have to be the unsigned
+    // value rather than a signed reinterpretation of its bits.
+    (@lib.Uint(9223372105574252544UL), "9223372105574252544"),
     (@lib.Real(2.5), "2.5"),
     (@lib.Str("hi"), "\"hi\""),
     (@lib.Data(local_bytes([0xDE, 0xAD])), "{\"data\":\"dead\"}"),
@@ -211,7 +218,7 @@ test "render: every node type has a JSON form" {
     (@lib.Other(className="MyClass"), "{\"unmodelledClass\":\"MyClass\"}"),
     (@lib.Array([@lib.Int(1L)]), "[1]"),
     (@lib.Set([@lib.Str("only")]), "{\"set\":[\"only\"]}"),
-    (@lib.Dict([("a", @lib.Int(1L))]), "{\"a\":1}"),
+    (@lib.Dict([(@lib.Str("a"), @lib.Int(1L))]), "{\"a\":1}"),
   ]
   for c in cases {
     assert_eq(c.0.to_json(), c.1)

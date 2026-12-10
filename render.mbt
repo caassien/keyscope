@@ -80,12 +80,47 @@ fn compare_keys(a : String, b : String) -> Int32 {
 /// Foundation dictionary is hash order and differs between runs. Sorting is
 /// what makes the output comparable; it is done on a copy so the decoded tree
 /// keeps the order the file actually had.
-fn sorted_entries(entries : Array[(String, Node)]) -> Array[(String, Node)] {
+fn sorted_entries(entries : Array[(Node, Node)]) -> Array[(Node, Node)] {
   let copy = entries.copy()
-  copy.sort_by(fn(a : (String, Node), b : (String, Node)) {
-    compare_keys(a.0, b.0)
+  copy.sort_by(fn(a : (Node, Node), b : (Node, Node)) {
+    compare_keys(trim_node(a.0), trim_node(b.0))
   })
   copy
+}
+
+///|
+/// Writes a dictionary key as a JSON object member name.
+///
+/// JSON member names are strings, so a key of any other type has to be given a
+/// string form. It is written in its JSON value form and then quoted, which
+/// makes a UUID key come out as `"\"1c1cb35c-...\""`: a reader can see that the
+/// name came from an object rather than from a string literal. Collapsing it to
+/// the bare text would produce valid JSON that misrepresents what the file held.
+fn json_key(n : Node, out : StringBuilder) -> Unit {
+  match n {
+    Str(s) => json_string(s, out)
+    _ => {
+      let inner = StringBuilder()
+      json_into(n, inner)
+      json_string(inner.to_string(), out)
+    }
+  }
+}
+
+///|
+/// Renders a dictionary key for display.
+///
+/// Almost every key is a string, and a string key is printed exactly as itself
+/// so that the output reads `key name` rather than `key str name`. A key of any
+/// other type is printed in its one-line form, which keeps it visible as
+/// something other than a plain name - `com.apple.networkextension.plist` keys a
+/// dictionary by UUID, and calling that key `1c1cb35c-...` without saying what
+/// it is would be reporting a string the archive does not contain.
+fn key_text(n : Node) -> String {
+  match n {
+    Str(s) => s
+    _ => trim_node(n)
+  }
 }
 
 ///|
@@ -128,7 +163,7 @@ fn render_into(n : Node, indent : String, out : StringBuilder) -> Unit {
     Dict(entries) => {
       out.write_string("\{indent}dict\n")
       for pair in sorted_entries(entries) {
-        out.write_string("\{indent}  key \{pair.0}\n")
+        out.write_string("\{indent}  key \{key_text(pair.0)}\n")
         render_into(pair.1, indent + "    ", out)
       }
       out.write_string("\{indent}end\n")
@@ -259,7 +294,7 @@ fn json_into(n : Node, out : StringBuilder) -> Unit {
         if i > 0 {
           out.write_string(",")
         }
-        json_string(sorted[i].0, out)
+        json_key(sorted[i].0, out)
         out.write_string(":")
         json_into(sorted[i].1, out)
       }
