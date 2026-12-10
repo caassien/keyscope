@@ -182,20 +182,51 @@ Seven fixtures are a small sample. macOS itself is the larger one, so
 
 ```console
 $ find /System/Library /Library -name '*.plist' > /tmp/paths.txt
-$ moon run tools/sweep -- /tmp/paths.txt
+$ moon run tools/sweep --target native --release -- /tmp/paths.txt
 read 14183, failed 0, not a binary plist 0
 ```
 
-Every one of the 14183 files under `/System/Library` and `/Library` decodes.
-Two bugs came out of running that, and neither was reachable from the fixtures:
+All 14183 decode. That sweep exercises the plist layer on real data, though,
+and only 1588 of those files are keyed archives — the object layer was being
+pointed at nothing. Running the object layer over those 1588 found four bugs,
+none of which any fixture could reach:
 
-- A dictionary with more reference slots than the object table has entries was
-  rejected. A ten-pair dictionary has twenty slots, and a file may hold fewer
-  objects than that; 278 files failed on this alone.
-- Sixteen-byte integers were refused as too wide. Some writers use that width
-  for values that will not fit in `Int64`, and `AGXMetalPerfCountersExternal.plist`
-  holds `0x8000_0010_0000_0000` — a positive number that a signed read turns
-  negative.
+- **`$top` is not always one entry, and its scalars are not roots.** An
+  Interface Builder file stores `IB.systemFontUpdateVersion` beside
+  `IB.objectdata`; the version is a plain integer. Reading a plain integer as a
+  root index made 122 `.nib` files report the version's name as their root key
+  while rendering the object data, so the header and the tree disagreed about
+  what the archive was.
+- **`$top` can hold several references.** `com.apple.networkextension.plist`
+  puts four there. Reporting only the first reported a quarter of the file;
+  `Archive::roots` now holds all of them.
+- **Dictionary keys are not always strings.** That same file keys a dictionary
+  by `NSUUID`. `Node::Dict` held `(String, Node)` pairs and rejected the file —
+  and Apple's own `plutil` refuses to convert it to JSON for the same reason.
+  Keys are nodes now, with `dict_get` and `dict_keys` for the common case.
+- **`$objects[0]` is the nil sentinel.** A reference to it means nothing; the
+  code returned the four-character string `"$null"`.
+
+### A second implementation
+
+`internal/fixtures/reference/` is a reader written independently from the
+format description, and `scripts/crosscheck.py` compares the two field by
+field:
+
+```console
+$ python3 scripts/crosscheck.py
+  ✓ sample.plist
+  ...
+ALL MATCH
+
+$ python3 scripts/crosscheck.py /tmp/archives.txt
+1588 archives compared, 0 mismatched
+```
+
+Writing it paid for itself twice over: it reproduced the UID width rule
+(`0x80 0x01` is a one-byte UID whose value is 1, so the nibble is a width minus
+one) and the integer width rule (the nibble is a width *exponent*, so `0x13` is
+eight bytes) as bugs in itself — both of which `keyscope` already had right.
 
 ## License
 
