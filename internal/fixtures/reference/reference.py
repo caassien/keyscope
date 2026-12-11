@@ -232,9 +232,14 @@ def _key_text(k):
             return json.dumps({'cycle': True}, separators=(',', ':'))
         if kind == 'opaque':
             fields = {fk: normalise(fv) for fk, fv in sorted(k[2].items())}
+            # Key order matters: keyscope writes `unmodelledClass` first and
+            # `fields` second, and this text is compared as a string.
+            # `ensure_ascii=False`: keyscope writes a non-ASCII character as
+            # itself rather than as a \u escape, and this text is compared as
+            # a string.
             return json.dumps(
                 {'unmodelledClass': k[1], 'fields': fields},
-                sort_keys=True, separators=(',', ':'),
+                separators=(',', ':'), ensure_ascii=False,
             )
     return str(k)
 
