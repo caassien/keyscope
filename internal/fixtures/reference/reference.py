@@ -66,12 +66,13 @@ def freeze(k):
     """A dictionary key in a form `dict` will accept.
 
     A keyed archive may key a dictionary by an object, and an unmodelled object
-    key decodes to a tuple holding a dict, which is unhashable. The repr is
-    stable for this purpose because it is compared against itself.
+    key decodes to a tuple holding a dict, which is unhashable. Such a key is
+    replaced by the text keyscope writes for it, so the two sides agree on what
+    the key is; `_key_text` turns the marker back into the same text.
     """
     if isinstance(k, (str, int, float, bool, type(None))):
         return k
-    return repr(k)
+    return ('__nonstring__', k)
 
 
 def archive(path):
@@ -181,6 +182,9 @@ def _key_text(k):
     keyscope keys a dict by `Node`, and a non-string key is written as the JSON
     text of its value and then quoted. A string key is just the string.
     """
+    if isinstance(k, tuple) and k and k[0] == '__nonstring__':
+        # A key that was frozen because a dict would not take it.
+        return _key_text(k[1])
     if isinstance(k, tuple):
         kind = k[0]
         if kind == 'uuid':
@@ -195,6 +199,12 @@ def _key_text(k):
             return json.dumps({'unmodelledClass': k[1]}, separators=(',',':'))
         if kind == 'cycle':
             return json.dumps({'cycle': True}, separators=(',',':'))
+        if kind == 'opaque':
+            fields = {fk: normalise(fv) for fk, fv in sorted(k[2].items())}
+            return json.dumps(
+                {'unmodelledClass': k[1], 'fields': fields},
+                sort_keys=True, separators=(',',':'),
+            )
     return str(k)
 
 def normalise(x, seen=None):
