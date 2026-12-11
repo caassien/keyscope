@@ -105,3 +105,31 @@ test "url: dot segments at the end and past the root" {
     assert_eq(join_url(c.0, c.1), c.2, msg="joining \"\{c.1}\" onto \"\{c.0}\"")
   }
 }
+
+///|
+/// Dot segments that appear before any real segment, which is where the
+/// algorithm's first two steps apply.
+///
+/// The RFC treats a *leading* "../" and "./" differently from one after a
+/// slash: at the start they are dropped rather than resolved, because there is
+/// nothing above the root to climb to. Merging always puts the base's directory
+/// first, so a merge alone never produces a path that begins with one - these
+/// have to be asked for directly.
+test "url: a path beginning with a dot segment" {
+  let cases : Array[(String, String, String)] = [
+    // A leading "../" is dropped, not resolved: climbing above the authority
+    // would invent a URL.
+    ("https://h/a/", "../../../x", "https://h/x"),
+    ("https://h/a/", "././x", "https://h/a/x"),
+    // "/./" and "/../" keep the separator and drop what precedes it.
+    ("https://h/a/b/", "/./x", "https://h/x"),
+    ("https://h/a/b/", "/../x", "https://h/x"),
+    // A reference that is nothing but dots removes the last segment and keeps
+    // the slash, so the result names a directory rather than a file.
+    ("https://h/a/b", ".", "https://h/a/"),
+    ("https://h/a/b", "..", "https://h/"),
+  ]
+  for c in cases {
+    assert_eq(join_url(c.0, c.1), c.2, msg="\"\{c.1}\" onto \"\{c.0}\"")
+  }
+}

@@ -1398,3 +1398,155 @@ test "graph: several roots render with headings, and the scalars follow" {
   assert_false(head.contains("roots"), msg=head)
   assert_false(head.contains("topScalars"), msg=head)
 }
+
+///|
+/// Every plist scalar decodes through `value_node`, which is what a plain
+/// dictionary's values go through.
+///
+/// The mapping looks trivial and is written out per type because it is: the
+/// risk is an arm that was never added, and a `_` that silently maps one type
+/// to another. A table with one entry per type is the only way to know.
+test "graph: a plain dictionary decodes each plist type" {
+  let header = 11
+  // 11 entries: the dictionary, seven keys, seven values.
+  let (bytes, _) = build(
+    flat_archive([
+      // $objects[0]: { a: uid 1, ... g: uid 7 }
+      dict_obj(
+        [
+          header + 8,
+          header + 9,
+          header + 10,
+          header + 11,
+          header + 12,
+          header + 13,
+          header + 14,
+        ],
+        [
+          header + 1,
+          header + 2,
+          header + 3,
+          header + 4,
+          header + 5,
+          header + 6,
+          header + 7,
+        ],
+        2,
+      ),
+      [0x09], // 1  a boolean
+      int_obj(42), // 2  an integer
+      real_obj(2.5), // 3  a real
+      concat([[0x33], be(0, 4), be(0, 4)]), // 4  a date
+      ascii("text"), // 5  a string
+      [0x42, 0xAB, 0xCD], // 6  data
+      [0x00], // 7  null
+      ascii("a"), // 8
+      ascii("b"), // 9
+      ascii("c"), // 10
+      ascii("d"), // 11
+      ascii("e"), // 12
+      ascii("f"), // 13
+      ascii("g"), // 14
+    ]),
+    0,
+    2,
+  )
+  let text = parse_archive(to_bytes(bytes)).root.render("")
+  assert_true(text.contains("bool true"), msg=text)
+  assert_true(text.contains("int 42"), msg=text)
+  assert_true(text.contains("real 2.5"), msg=text)
+  assert_true(text.contains("date 0.0"), msg=text)
+  assert_true(text.contains("str text"), msg=text)
+  assert_true(text.contains("data abcd"), msg=text)
+  assert_true(text.contains("null"), msg=text)
+}
+
+///|
+/// An `NSURL` object with the given `NS.base` and `NS.relative`, rendered.
+///
+/// `base`/`rel` are plist objects. `None` leaves the key out entirely, which is
+/// a different case from a key holding the null sentinel - the decoder
+/// distinguishes them and a test that only produced one would not notice.
+///
+/// `$objects` is built in one pass and every index is assigned by position, so
+/// there is no arithmetic to get wrong:
+///
+///   0 the instance        1 its $class entry
+///   2 base (if given)     3 relative (if given)
+///   then the class name, NSObject, `$classes`, the chain, and the key objects.
+fn url_object(base : Array[Int32]?, rel : Array[Int32]?) -> String raise {
+  let header = 11
+  // The `$objects` list, built in the order the comment above describes. A
+  // placeholder goes in slot 0 because the instance's contents are only known
+  // once the indices below it are fixed.
+  let body : Array[Array[Int32]] = [ascii("placeholder"), ascii("placeholder")]
+  let mut base_at = -1
+  let mut rel_at = -1
+  if base is Some(b) {
+    base_at = body.length()
+    body.push(b)
+  }
+  if rel is Some(r) {
+    rel_at = body.length()
+    body.push(r)
+  }
+  let class_name_at = body.length()
+  body.push(ascii("NSURL"))
+  let nsobject_at = body.length()
+  body.push(ascii("NSObject"))
+  let classes_at = body.length()
+  body.push(ascii("$classes"))
+  let chain_at = body.length()
+  body.push(array_obj([header + class_name_at, header + nsobject_at], 2))
+  let key_base = body.length()
+  body.push(ascii("NS.base"))
+  let key_rel = body.length()
+  body.push(ascii("NS.relative"))
+  let key_class = body.length()
+  body.push(ascii("$class"))
+  let uid_class = body.length()
+  body.push(uid_obj(1))
+  // Slot 1 is the $class entry, which names $classes and the chain.
+  body[1] = dict_obj([header + classes_at], [header + chain_at], 2)
+  // Slot 0 is the instance: its $class UID, then whichever payload keys the
+  // caller supplied.
+  let keys : Array[Int32] = [header + key_class]
+  let vals : Array[Int32] = [header + uid_class]
+  if base_at >= 0 {
+    keys.push(header + key_base)
+    vals.push(header + base_at)
+  }
+  if rel_at >= 0 {
+    keys.push(header + key_rel)
+    vals.push(header + rel_at)
+  }
+  body[0] = dict_obj(keys, vals, 2)
+  let (bytes, _) = build(flat_archive(body), 0, 2)
+  parse_archive(to_bytes(bytes)).root.render("")
+}
+
+///|
+/// The shapes an `NSURL` object can take, including the ones Foundation does
+/// not write.
+///
+/// Foundation resolves a relative reference before archiving it, so the
+/// fixtures only ever hold the absolute form: `NS.base` is the null sentinel
+/// and `NS.relative` is the whole URL. The others are legal encodings this
+/// reader has a branch for, and a branch nothing has ever executed is a guess.
+test "class: the shapes an NSURL object can take" {
+  // No NS.base at all: absolute by omission.
+  assert_eq(
+    url_object(None, Some(ascii("file:///a.caf"))),
+    "url file:///a.caf\n",
+  )
+  // A string base: the relative part is resolved against it.
+  assert_eq(
+    url_object(Some(ascii("https://h.example/a/b")), Some(ascii("d"))),
+    "url https://h.example/a/d\n",
+  )
+  // A base that is not a string and not a URL: the object is reported as
+  // unmodelled rather than given a URL it does not have.
+  assert_eq(url_object(Some(int_obj(3)), Some(ascii("d"))), "other NSURL\n")
+  // No relative part at all.
+  assert_eq(url_object(None, None), "other NSURL\n")
+}
