@@ -35,6 +35,13 @@ jobs:
       - name: Test
         run: moon test
 
+      # The library's preferred target is wasm, and the whole point of it is
+      # that an Apple format can be read where no Apple framework exists. A
+      # native-only CI run leaves that claim untested, so the same suite runs
+      # on the backend the package asks for.
+      - name: Test (wasm)
+        run: moon test --target wasm
+
       - name: Build CLI
         run: moon build cmd/main
 

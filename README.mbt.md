@@ -184,7 +184,10 @@ exercised rather than assumed.
 
 CI runs on Linux only, and that is the point rather than a simplification. The
 library claims to read an Apple format with no Apple framework; the machine
-that shows the claim holds is the one with no CoreFoundation on it. The macOS
+that shows the claim holds is the one with no CoreFoundation on it. The suite
+runs twice there, once natively and once on the wasm backend the package asks
+for - a native-only run would leave the WASM claim untested, and WASM is the
+target this exists for. The macOS
 job is defined behind `workflow_dispatch` instead, because hosted macOS arm64
 runners are capacity-constrained and the job here once sat in a queue until it
 was cancelled — a check that never starts is not a check, and an always-red
