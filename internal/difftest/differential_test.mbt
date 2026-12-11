@@ -32,6 +32,15 @@ let fixtures : Array[String] = [
 ]
 
 ///|
+/// The fixtures that are binary plists without being archives.
+///
+/// Kept apart from `fixtures` because the differential test asserts that the
+/// library and Foundation decode a file the same way, and here the answer is
+/// that there is nothing to decode. Foundation's `unarchiveTopLevelObject`
+/// returns nil and `expected.txt` records that; the library raises.
+let plain_plists : Array[String] = ["plain.plist"]
+
+///|
 /// Splits the expected file into one block per fixture.
 ///
 /// The format is `== name.plist` on its own line, then the lines for that
@@ -81,6 +90,41 @@ test "differential: every fixture matches what NSKeyedUnarchiver decoded" {
       trim_trailing_newline(want),
       msg="\{name}",
     )
+  }
+}
+
+///|
+/// A binary plist that is not an archive is refused by the archive layer and
+/// read by the plist layer.
+///
+/// The two layers answer different questions, and a sweep has to be able to
+/// tell "this file is not an archive" from "this archive would not decode".
+/// Foundation makes the same distinction: `unarchiveTopLevelObject` returns
+/// nil for this file, which is what `expected.txt` records.
+test "differential: a plain plist is readable but is not an archive" {
+  let expected = expected_blocks()
+  for name in plain_plists {
+    assert_eq(expected.get(name), Some("not an archive"), msg=name)
+    let bytes = fixture(name)
+    // The plist layer reads it, and says it is not an archive.
+    let bp = @lib.parse_bplist(bytes)
+    assert_true(bp.objects.length() > 0, msg=name)
+    assert_false(@lib.is_keyed_archive(bp), msg=name)
+    // The archive that the neighbouring block records as an archive is one.
+    assert_true(
+      @lib.is_keyed_archive(@lib.parse_bplist(fixture("sample.plist"))),
+    )
+    // The archive layer refuses it, and names what is missing.
+    try {
+      let _ = @lib.parse_archive(bytes)
+      fail("\{name} decoded as an archive")
+    } catch {
+      @lib.Inconsistent(what~, detail~) => {
+        assert_eq(what, "archive", msg=name)
+        assert_true(detail.contains("$version"), msg="\{name}: \{detail}")
+      }
+      e => fail("\{name}: unexpected \{e.to_string()}")
+    }
   }
 }
 

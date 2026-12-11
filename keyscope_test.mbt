@@ -34,6 +34,23 @@ test "hex: digits are hexadecimal, not code points" {
 }
 
 ///|
+/// The magic is eight bytes, and a file beginning with the letter `b` does not
+/// have it.
+///
+/// The first version of the sweep's check tested `bytes[0] == 0x62`, which is
+/// `'b'`. Every file in an application bundle beginning with the word
+/// "bundle" passed it and was counted as a plist failure.
+test "magic: all eight bytes, not the first" {
+  assert_true(@keyscope.has_bplist_magic(b"bplist00"))
+  assert_true(@keyscope.has_bplist_magic(b"bplist00 and then the objects"))
+  assert_false(@keyscope.has_bplist_magic(b"bundleVersion=1.0"))
+  assert_false(@keyscope.has_bplist_magic(b"bplist0"))
+  assert_false(@keyscope.has_bplist_magic(b"bplist01"))
+  assert_false(@keyscope.has_bplist_magic(b"bpli"))
+  assert_false(@keyscope.has_bplist_magic(b""))
+}
+
+///|
 /// A file that does not start with the magic is refused, not misread.
 test "reject: a file without the bplist magic" {
   let zip = bytes_of([

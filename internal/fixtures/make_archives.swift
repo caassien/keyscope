@@ -156,3 +156,25 @@ do {
         .appendingPathComponent("urls.plist"))
     print("urls.plist\t\(arch.encodedData.count) bytes")
 }
+// A binary plist that is not a keyed archive.
+//
+// `PropertyListSerialization` writes the same `bplist00` container without any
+// of `$version`, `$archiver`, `$top` or `$objects`. The sweep has to tell the
+// two apart: a file it declines is one thing, and an archive that would not
+// decode is another. Without a sample of the first kind, a sweep that counted
+// every declined plist as a broken archive would look correct.
+// It also carries a `$objects` key holding a plain array, because that is the
+// near miss: a check keyed on `$objects` rather than on `$archiver` would call
+// this file an archive. A sample without that key cannot tell the two checks
+// apart, and a test that cannot fail is not a test.
+do {
+    let d = NSMutableDictionary()
+    d["name"] = "keyscope"
+    d["list"] = NSArray(array: [1, 2, 3])
+    d["$objects"] = NSArray(array: ["not", "a", "keyed", "archive"])
+    let data = try! PropertyListSerialization.data(
+        fromPropertyList: d, format: .binary, options: 0)
+    let url = URL(fileURLWithPath: outDir).appendingPathComponent("plain.plist")
+    try! data.write(to: url)
+    print("plain.plist\t\(data.count) bytes")
+}

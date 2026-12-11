@@ -80,8 +80,16 @@ func describe(_ v: Any, _ ind: String, _ out: inout [String]) {
 
 for name in names {
     let data = try! Data(contentsOf: dir.appendingPathComponent(name))
+    // `plain.plist` is a binary plist that is not an archive, and it is here on
+    // purpose: the sweep has to tell "not an archive" from "would not decode".
+    // Unarchiving it returns nil, and an oracle that crashed on it would make
+    // the fixture unusable for the one thing it exists to test.
+    guard let obj = try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(data) else {
+        print("== \(name)")
+        print("not an archive")
+        continue
+    }
     print("== \(name)")
-    let obj = try! NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(data)!
     var out: [String] = []
     describe(obj, "", &out)
     for line in out { print(line) }

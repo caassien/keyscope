@@ -73,6 +73,8 @@ array 22
   bool false
   bool true
 end
+== plain.plist
+not an archive
 == root_array.plist
 array 3
   int 1
