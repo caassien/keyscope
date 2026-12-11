@@ -259,7 +259,12 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
   // the header plus the trailer cannot hold both, and saying so is more useful
   // than reporting a negative offset as though the arithmetic were meaningful.
   if b.length() < 40L {
-    raise OutOfBounds(what="bplist trailer", offset=8L, size=32L, limit=b.length())
+    raise OutOfBounds(
+      what="bplist trailer",
+      offset=8L,
+      size=32L,
+      limit=b.length(),
+    )
   }
   let trailer_at = b.length() - 32L
   let tc = Cursor::{ pos: trailer_at + 6L, }

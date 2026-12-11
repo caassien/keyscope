@@ -1357,3 +1357,44 @@ test "reject: a file cut short in its trailer says so" {
     )
   }
 }
+
+///|
+/// An archive with two roots and a `$top` scalar, rendered both ways.
+///
+/// The single-root fixtures cannot reach the branches that name a root or write
+/// a `$top` line: there is nothing to name and nothing to write. This builds
+/// the shape an Interface Builder or network-configuration file has.
+test "graph: several roots render with headings, and the scalars follow" {
+  //   $top = { a: uid 0, b: uid 1, version: 7 }
+  //   $objects = [ "first", "second" ]
+  let header = 11
+  // Replace `$top` with three entries: two references and one integer.
+  let objects = flat_archive([ascii("first"), ascii("second")])
+  objects[7] = dict_obj(
+    [header + 2, header + 3, header + 4],
+    [header + 5, header + 6, header + 7],
+    2,
+  )
+  objects.push(ascii("a")) // 13
+  objects.push(ascii("b")) // 14
+  objects.push(ascii("version")) // 15
+  objects.push(uid_obj(0)) // 16
+  objects.push(uid_obj(1)) // 17
+  objects.push(int_obj(7)) // 18
+  let (built, _) = build(objects, 0, 2)
+  let a = parse_archive(to_bytes(built))
+  assert_eq(a.roots.length(), 2, msg="both references should be roots")
+  assert_eq(a.top.length(), 1, msg="the integer should be a scalar")
+  let text = a.render()
+  assert_true(text.contains("roots 2"), msg=text)
+  assert_true(text.contains("root a"), msg=text)
+  assert_true(text.contains("root b"), msg=text)
+  assert_true(text.contains("top version 7"), msg=text)
+  // The JSON document names the same things.
+  let json = a.to_json()
+  assert_true(json.contains("\"topScalars\":{\"version\":\"7\"}"), msg=json)
+  assert_true(json.contains("\"roots\":{"), msg=json)
+  let head = a.header_json()
+  assert_false(head.contains("roots"), msg=head)
+  assert_false(head.contains("topScalars"), msg=head)
+}

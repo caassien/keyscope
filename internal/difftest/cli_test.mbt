@@ -81,6 +81,14 @@ test "cli: JSON escaping" {
   // A control character has no literal form and must become \u00XX.
   let ctl : @lib.Node = @lib.Str("x\u{01}y")
   assert_eq(ctl.to_json(), "\"x\\u0001y\"")
+  // Every character JSON gives a two-character escape to gets that escape
+  // rather than the \u form, because both are legal and only one matches what
+  // every other JSON writer emits.
+  for
+    pair in [("\r", "\\r"), ("\b", "\\b"), ("\f", "\\f"), ("\u{1F}", "\\u001f")] {
+    let n : @lib.Node = @lib.Str(pair.0)
+    assert_eq(n.to_json(), "\"" + pair.1 + "\"", msg=pair.0)
+  }
 }
 
 ///|
