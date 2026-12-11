@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'internal', 'fixtures', 'reference'))
@@ -36,14 +37,41 @@ def json_safe(x):
     return x
 
 
-def keyscope_json(path):
-    result = subprocess.run(
-        ['moon', 'run', 'cmd/main', '--', '--json', path],
-        capture_output=True, text=True, cwd=ROOT,
-    )
+def keyscope_json(paths):
+    """Decodes every path with one `tools/sweep` process.
+
+    Running `cmd/main` once per file is the obvious way to write this and it
+    costs about a second a file, because each invocation rebuilds and starts
+    the CLI. A real sweep is thousands of files, so that is an hour of process
+    startup rather than of decoding. `tools/sweep --json` reads a file of paths
+    and writes one JSON document per line, which is the same output from one
+    process.
+    """
+    if not paths:
+        return {}
+    # The sweep takes a file of paths rather than stdin, so the list goes
+    # through a temporary file. Named for the run so two crosschecks in
+    # parallel do not overwrite each other's list.
+    with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as handle:
+        handle.write('\n'.join(paths) + '\n')
+        list_path = handle.name
+    try:
+        result = subprocess.run(
+            ['moon', 'run', 'tools/sweep', '--target', 'native', '--release',
+             '--', list_path, '--json'],
+            capture_output=True, text=True, cwd=ROOT,
+        )
+    finally:
+        os.unlink(list_path)
     if result.returncode != 0:
-        raise RuntimeError(f'keyscope failed on {path}:\n{result.stderr}')
-    return json.loads(result.stdout)
+        raise RuntimeError(f'keyscope failed on {len(paths)} paths:\n{result.stderr}')
+    out = {}
+    for line in result.stdout.splitlines():
+        if not line.strip():
+            continue
+        document = json.loads(line)
+        out[document['file']] = document.get('roots', document.get('root'))
+    return out
 
 
 def to_common(x):
@@ -88,19 +116,40 @@ def main():
     if not fixtures:
         print('no fixtures found', file=sys.stderr)
         return 1
-    for path in fixtures + extra:
+    paths = fixtures + extra
+    theirs_by_path = keyscope_json(paths)
+    for path in paths:
         name = os.path.basename(path)
         # Only `roots` is normalised. `archive()` returns the same tree under
         # both `root` and `roots`, and normalising the pair would walk the
         # first one into the `seen` set before the second, so every object
         # would look like a repeat.
-        decoded = archive(path)
+        try:
+            decoded = archive(path)
+        except KeyError as exc:
+            # The reference implementation indexes `$top`, `$version` and
+            # friends directly, so a binary plist that is not an archive
+            # raises. That is the same answer keyscope gives by refusing the
+            # file, and the two agree rather than disagree: it is not a
+            # decoding result to compare, it is a shared "not an archive".
+            if theirs_by_path.get(os.path.abspath(path)) is None:
+                if not extra:
+                    print(f'  ✓ {name} (not an archive, both sides agree)')
+                continue
+            failures += 1
+            print(f'  ✗ {name}: reference refused it ({exc}), keyscope decoded it')
+            continue
         if isinstance(decoded, dict) and 'roots' in decoded:
             ours = json_safe(to_common(normalise(decoded['roots'])))
         else:
             ours = json_safe(to_common(normalise(decoded)))
-        document = keyscope_json(path)
-        theirs = document.get('roots', document.get('root'))
+        theirs = theirs_by_path.get(os.path.abspath(path))
+        if theirs is None:
+            # Sweep only writes a line for a file it decoded; anything else is
+            # a rejection, which the reference implementation did not make.
+            failures += 1
+            print(f'  ✗ {name}: keyscope did not decode it')
+            continue
         if ours == theirs:
             if not extra:
                 print(f'  ✓ {name}')

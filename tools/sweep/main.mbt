@@ -38,6 +38,7 @@ fn main raise {
   let mut failed = 0
   let mut archives = 0
   let mut archive_failed = 0
+  let mut not_archive = 0
   let failure_examples : Array[(String, String)] = []
   for view in text.split("\n") {
     let p = view.to_owned()
@@ -50,7 +51,7 @@ fn main raise {
         continue
       }
     }
-    if bytes.length() < 8 || bytes.at(0).to_int() != 0x62 {
+    if !@lib.has_bplist_magic(bytes) {
       skipped = skipped + 1
       continue
     }
@@ -59,6 +60,12 @@ fn main raise {
     // failed 0" while 2194 archives were being rejected by the object layer:
     // the plist had parsed, so the file looked fine, and `--json` silently
     // wrote nothing for it. A summary that cannot go down is not a check.
+    //
+    // Both decodes therefore run every time. An earlier version only ran
+    // `parse_archive` under `--json`, which made the summary line report
+    // "archives decoded 0, archive failures 0" - not because every archive
+    // decoded, but because the summary never tried. The counter that exists to
+    // catch object-layer regressions was silent in the mode the README quotes.
     let bp = @lib.parse_bplist(bytes) catch {
       e => {
         failed = failed + 1
@@ -69,12 +76,16 @@ fn main raise {
       }
     }
     ok = ok + 1
-    if !as_json {
-      ignore(bp)
+    // Most binary plists are not keyed archives. Treating "the object layer
+    // refused it" as a failure counted every ordinary plist on the machine as
+    // a broken archive - 110360 of them here - which is a number that says
+    // nothing about whether the object layer works. A file that does not
+    // declare `$archiver` is not an archive, and that is a different outcome
+    // from an archive that would not decode.
+    if !@lib.is_keyed_archive(bp) {
+      not_archive = not_archive + 1
       continue
     }
-    // A caller comparing against another implementation wants the whole tree;
-    // a caller reading a summary does not.
     let a = @lib.parse_archive(bytes) catch {
       e => {
         archive_failed = archive_failed + 1
@@ -85,6 +96,9 @@ fn main raise {
       }
     }
     archives = archives + 1
+    if !as_json {
+      continue
+    }
     let out = StringBuilder()
     out.write_string("{\"file\":")
     out.write_string(@lib.Node::Str(p).to_json())
@@ -104,7 +118,7 @@ fn main raise {
     return
   }
   println(
-    "plists read \{ok}, plist failures \{failed}, archives decoded \{archives}, archive failures \{archive_failed}, not a binary plist \{skipped}",
+    "plists read \{ok}, plist failures \{failed}, of which archives \{archives + archive_failed}, archives decoded \{archives}, archive failures \{archive_failed}, not an archive \{not_archive}, not a binary plist \{skipped}",
   )
   for pair in failure_examples {
     println("  \{pair.0}")
