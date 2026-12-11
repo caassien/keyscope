@@ -17,68 +17,27 @@ fn run(o : @lib.Options) -> Unit raise @lib.CliError {
   let archive = @lib.parse_archive(bytes) catch {
     e => raise @lib.CliError("\{o.path}: \{e.to_string()}")
   }
+  // The document is the library's, not this file's. Assembling it here meant a
+  // program using the library had to rebuild the same JSON by hand, and the two
+  // would drift apart the first time either changed.
   if o.json {
-    // The header fields and the tree are one object, because a caller piping
-    // this somewhere wants one document rather than a banner and a value.
-    let out = StringBuilder()
-    out.write_string("{\"version\":")
-    out.write_string(archive.version.to_string())
-    out.write_string(",\"archiver\":")
-    out.write_string(@lib.Node::Str(archive.archiver).to_json())
-    out.write_string(",\"rootKey\":")
-    out.write_string(@lib.Node::Str(archive.root_key).to_json())
-    out.write_string(",\"objectCount\":")
-    out.write_string(archive.object_count.to_string())
-    if !o.header_only {
-      // `root` is the first root and `roots` is all of them. Both are written:
-      // a caller that only wants the document archived with a single root reads
-      // `root`, and one that wants everything reads `roots`.
-      out.write_string(",\"root\":")
-      out.write_string(archive.root.to_json())
-      out.write_string(",\"roots\":{")
-      for i in 0..<archive.roots.length() {
-        if i > 0 {
-          out.write_string(",")
-        }
-        out.write_string(@lib.Node::Str(archive.roots[i].0).to_json())
-        out.write_string(":")
-        out.write_string(archive.roots[i].1.to_json())
-      }
-      out.write_string("}")
-      if archive.top.length() > 0 {
-        out.write_string(",\"topScalars\":{")
-        for i in 0..<archive.top.length() {
-          if i > 0 {
-            out.write_string(",")
-          }
-          out.write_string(@lib.Node::Str(archive.top[i].0).to_json())
-          out.write_string(":")
-          out.write_string(@lib.Node::Str(archive.top[i].1).to_json())
-        }
-        out.write_string("}")
-      }
+    if o.header_only {
+      println(archive.header_json())
+    } else {
+      println(archive.to_json())
     }
-    out.write_string("}")
-    println(out.to_string())
   } else if o.header_only {
     println(archive.header())
   } else {
-    println(archive.header())
-    if archive.roots.length() == 1 {
-      println(archive.root.render(""))
+    // `render` ends every line including the last, and `println` adds one of its
+    // own. The trailing byte is dropped here rather than in the library, so that
+    // a caller who wants the text as a value gets it with the same convention
+    // `header` and `Node::render` use.
+    let text = archive.render()
+    if text.length() > 0 && text.at(text.length() - 1).to_int() == 0x0A {
+      println(text[:text.length() - 1].to_owned())
     } else {
-      // More than one root: name each so the reader can tell them apart. A
-      // single root is printed bare, because a heading would be noise on the
-      // ordinary case.
-      for pair in archive.roots {
-        println("root \{pair.0}")
-        println(pair.1.render(""))
-      }
-    }
-    if archive.top.length() > 0 {
-      for pair in archive.top {
-        println("top \{pair.0} \{pair.1}")
-      }
+      println(text)
     }
   }
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- `Archive::to_json()`, `Archive::header_json()` and `Archive::render()` — the
+  documents the command line prints, as library calls. They were assembled in
+  `cmd/main`, so a program using the library had to rebuild the same JSON by
+  hand and the two could drift apart. `cmd/main` calls them now.
+
 ## 0.3.0
 
 Pointing the reader at every keyed archive on this machine — not only the

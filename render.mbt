@@ -489,3 +489,104 @@ pub fn Archive::header(self : Archive) -> String {
   }
   out.to_string()
 }
+
+///|
+/// Renders the whole archive as one JSON document.
+///
+/// This is what the command line writes, and it lives here rather than in
+/// `cmd/main` so that a program using the library gets the same document
+/// without assembling it by hand. The shape is the command line's, field for
+/// field: `version`, `archiver`, `rootKey`, `objectCount`, then `root` (the
+/// first root), `roots` (all of them, when the archive names more than one),
+/// and `topScalars` (the `$top` entries that hold a value rather than a
+/// reference).
+///
+/// `root` and `roots` are both written because they answer different questions.
+/// An archive authored with one root - almost all of them - is read from
+/// `root`; an Interface Builder or network-configuration file that names
+/// several is read from `roots`, and `root` is its first.
+///
+/// `header_only` drops everything after `objectCount`, which is what a caller
+/// that wants to know what the file claims about itself but not what is in it
+/// asks for.
+pub fn Archive::to_json(self : Archive) -> String {
+  self.json_document(false)
+}
+
+///|
+/// Renders only what the archive declares about itself, as JSON.
+///
+/// The same document `to_json` produces with the objects left out. It is a
+/// separate name rather than a flag on `to_json` because the two are different
+/// requests, and a boolean at the call site reads worse than the two words do.
+pub fn Archive::header_json(self : Archive) -> String {
+  self.json_document(true)
+}
+
+///|
+/// The one place the JSON document is assembled, so the two public forms cannot
+/// drift apart.
+fn Archive::json_document(self : Archive, header_only : Bool) -> String {
+  let out = StringBuilder()
+  out.write_string("{\"version\":")
+  out.write_string(self.version.to_string())
+  out.write_string(",\"archiver\":")
+  json_string(self.archiver, out)
+  out.write_string(",\"rootKey\":")
+  json_string(self.root_key, out)
+  out.write_string(",\"objectCount\":")
+  out.write_string(self.object_count.to_string())
+  if header_only {
+    out.write_string("}")
+    return out.to_string()
+  }
+  out.write_string(",\"root\":")
+  out.write_string(self.root.to_json())
+  out.write_string(",\"roots\":{")
+  for i in 0..<self.roots.length() {
+    if i > 0 {
+      out.write_string(",")
+    }
+    json_string(self.roots[i].0, out)
+    out.write_string(":")
+    out.write_string(self.roots[i].1.to_json())
+  }
+  out.write_string("}")
+  if self.top.length() > 0 {
+    out.write_string(",\"topScalars\":{")
+    for i in 0..<self.top.length() {
+      if i > 0 {
+        out.write_string(",")
+      }
+      json_string(self.top[i].0, out)
+      out.write_string(":")
+      json_string(self.top[i].1, out)
+    }
+    out.write_string("}")
+  }
+  out.write_string("}")
+  out.to_string()
+}
+
+///|
+/// Renders the whole archive as the indented text the command line prints.
+///
+/// The header, then every root. A single root is printed without a heading,
+/// because a heading above the only object would be noise; several roots are
+/// named, because otherwise there is no way to tell where one ends. The `$top`
+/// scalars follow, since they are part of what the file declares and a reader
+/// comparing two archives needs to see them.
+pub fn Archive::render(self : Archive) -> String {
+  let out = StringBuilder()
+  out.write_string(self.header())
+  for pair in self.roots {
+    if self.roots.length() > 1 {
+      out.write_string("root \{pair.0}\n")
+    }
+    out.write_string(pair.1.render(""))
+  }
+  for pair in self.top {
+    out.write_string("top \{pair.0} \{pair.1}\n")
+  }
+  out.to_string()
+}

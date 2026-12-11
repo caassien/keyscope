@@ -92,13 +92,26 @@ fn main {
 
 ## API
 
+Reading:
+
 - `parse_archive(Bytes) -> Archive` — decode a file
 - `parse_bplist(Bytes) -> Bplist` — decode the plist alone, without interpreting
   the archive structure; useful when the file is a plain plist and not an
   archive
-- `Archive::root` — the decoded tree, as a `Node`
-- `Node::render(indent)` — indented text
-- `Node::to_json()` — JSON
+
+Rendering, at two levels:
+
+- `Archive::render()` — the header and every root, as the command line prints it
+- `Archive::to_json()` — the same document as JSON, with both `root` (the first)
+  and `roots` (all of them)
+- `Archive::header()` / `Archive::header_json()` — only what the archive
+  declares about itself
+- `Node::render(indent)` — one node as indented text
+- `Node::to_json()` — one node as JSON
+
+The archive-level renderings are what the command line writes. They live in the
+library rather than in `cmd/main` so that a program using the library gets the
+same document without assembling it by hand.
 
 `Node` carries `Null`, `Bool`, `Int`, `Uint`, `Real`, `Str`, `Data`, `Date`,
 `Uuid`, `Url`, `Set`, `Array` and `Dict`, plus `Opaque(oid, className, fields)`

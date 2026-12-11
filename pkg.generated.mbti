@@ -47,6 +47,9 @@ pub(all) struct Archive {
   object_count : Int32
 }
 pub fn Archive::header(Self) -> String
+pub fn Archive::header_json(Self) -> String
+pub fn Archive::render(Self) -> String
+pub fn Archive::to_json(Self) -> String
 
 pub(all) struct Bplist {
   offset_size : UInt32

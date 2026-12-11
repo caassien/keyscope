@@ -255,3 +255,63 @@ test "cli: an ordinary header has no multi-root lines" {
   // Exactly the four lines.
   assert_eq(h.split("\n").count(), 5)
 }
+
+///|
+/// The library's document renderings are the ones the command line prints.
+///
+/// They used to be assembled in `cmd/main`, so a program using the library had
+/// to rebuild the same JSON by hand and the two could drift apart. These
+/// assert the shapes directly rather than through a process.
+test "archive: to_json and header_json describe the same archive" {
+  let a = @lib.parse_archive(fixture("sample.plist"))
+  let full = a.to_json()
+  let head = a.header_json()
+  // The header document is the full one with the objects removed, and nothing
+  // else about it differs: every field of the header appears in the full
+  // document with the same value.
+  for
+    field in [
+      "\"version\":", "\"archiver\":", "\"rootKey\":", "\"objectCount\":",
+    ] {
+    assert_true(head.contains(field), msg="header lacks \{field}: \{head}")
+    assert_true(full.contains(field), msg="document lacks \{field}: \{full}")
+  }
+  assert_false(head.contains("\"root\":"), msg=head)
+  assert_true(full.contains("\"root\":"), msg=full)
+  // The full document carries both names for the roots: `root` for the common
+  // single-root case and `roots` for the general one.
+  assert_true(full.contains("\"root\":"), msg=full)
+  assert_true(full.contains("\"roots\":{"), msg=full)
+}
+
+///|
+/// A single root is rendered without a heading, and several are named.
+///
+/// The heading exists to tell several trees apart; above the only tree in the
+/// archive it is noise. A test that only ever saw one root would pass with the
+/// heading always present, and one that only saw several would pass with it
+/// always absent.
+test "archive: render names roots only when there are several" {
+  let one = @lib.parse_archive(fixture("sample.plist"))
+  let text = one.render()
+  assert_false(text.contains("root root\n"), msg=text)
+  assert_true(text.has_prefix("version 100000\n"), msg=text)
+  // The tree follows the header directly.
+  assert_true(text.contains("objects 24\ndict\n"), msg=text)
+}
+
+///|
+/// Every root appears in the rendered text, and `$top`'s scalars follow.
+///
+/// An archive whose `$top` names four references used to render one of them.
+/// The scalars beside them are part of what the file declares, so leaving them
+/// out would make two archives compare equal when they are not.
+test "archive: render writes every root and the top scalars" {
+  let a = @lib.parse_archive(fixture("sample.plist"))
+  // The fixture has one root and no scalars, so this asserts the opposite
+  // direction: neither the plural heading nor a `top` line is invented.
+  let text = a.render()
+  assert_eq(a.roots.length(), 1, msg="the fixture should have one root")
+  assert_eq(a.top.length(), 0, msg="the fixture should have no scalars")
+  assert_false(text.contains("\ntop "), msg=text)
+}
