@@ -162,15 +162,39 @@ fn render_into(
       // A set has no order, so its members are rendered sorted. Printing them
       // in stored order would present the writer's hash order as if it were
       // meaningful, and it differs between runs.
-      let lines : Array[String] = []
+      //
+      // Each member is rendered in full rather than as its one-line summary.
+      // The summary of a container is its kind and size, so a set of two
+      // `NSEntityDescription` objects used to print as the same line twice -
+      // which is not just unhelpful, it makes the order undefined, because
+      // sorting equal strings leaves them wherever they were.
+      let rendered : Array[(String, Bool)] = []
       for item in items {
-        lines.push(trim_node(item))
+        match item {
+          // A scalar has a complete one-line form, so it keeps it.
+          Null | Bool(_) | Int(_) | Uint(_) | Real(_) | Str(_) | Data(_) |
+          Date(_) | Uuid(_) | Url(_) => rendered.push((trim_node(item), false))
+          // A container's summary is its kind and size, which two different
+          // members can share. It is rendered in full instead.
+          _ => {
+            let one = StringBuilder()
+            render_into(item, indent + "  ", one, seen)
+            rendered.push((one.to_string(), true))
+          }
+        }
       }
-      let copy = lines.copy()
-      copy.sort_by(fn(a : String, b : String) { compare_keys(a, b) })
+      let copy = rendered.copy()
+      copy.sort_by(fn(a : (String, Bool), b : (String, Bool)) {
+        compare_keys(a.0, b.0)
+      })
       out.write_string("\{indent}set \{items.length()}\n")
-      for line in copy {
-        out.write_string("\{indent}  element \{line}\n")
+      for one in copy {
+        if one.1 {
+          out.write_string("\{indent}  element\n")
+          out.write_string(one.0)
+        } else {
+          out.write_string("\{indent}  element \{one.0}\n")
+        }
       }
       out.write_string("\{indent}end\n")
     }
@@ -305,7 +329,7 @@ fn json_into(n : Node, out : StringBuilder, seen : Array[Int32]) -> Unit {
       let rendered : Array[String] = []
       for item in items {
         let one = StringBuilder()
-        json_into(item, one, seen.copy())
+        json_into(item, one, seen)
         rendered.push(one.to_string())
       }
       let copy = rendered.copy()
