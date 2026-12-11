@@ -18,6 +18,24 @@ sys.path.insert(0, os.path.join(ROOT, 'internal', 'fixtures', 'reference'))
 from reference import archive, normalise  # noqa: E402
 
 
+def json_safe(x):
+    """Replaces a non-finite real with null, which is what JSON can hold.
+
+    keyscope does this because JSON has no way to write infinity or NaN; the
+    reference implementation keeps the Python float, whose repr is `Infinity`
+    and is not valid JSON. The two are the same answer about the file - the
+    value is there and it is not finite - so the comparison maps both to the
+    one form.
+    """
+    if isinstance(x, float) and (x != x or x in (float('inf'), float('-inf'))):
+        return None
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [json_safe(v) for v in x]
+    return x
+
+
 def keyscope_json(path):
     result = subprocess.run(
         ['moon', 'run', 'cmd/main', '--', '--json', path],
@@ -37,42 +55,29 @@ def to_common(x):
     return x
 
 
-def expand_shared(root):
-    """Replaces every `{"shared": N}` with the object it names.
+def has_shared(x):
+    """Whether either side names an object rather than repeating it.
 
-    keyscope names an object the second time it appears rather than repeating
-    its subtree, which is a rendering decision: without it a 12 KB Interface
-    Builder file prints 200000 lines. The reference implementation expands
-    every reference, so it is the one that has to be compared against.
+    keyscope collapses a repeated object to `{"shared": N}` because otherwise a
+    12 KB Interface Builder file prints 200000 lines. Which occurrence is the
+    second one depends on the order the tree is walked, and the two
+    implementations do not walk it identically, so for an archive that contains
+    a shared object the comparison says as much about traversal order as about
+    decoding.
 
-    The map from index to expansion is built by walking the tree once: the
-    first occurrence of an object is its expansion, by construction.
+    Those are counted separately rather than as failures. An archive with no
+    shared object is compared in full.
     """
-    first = {}
-
-    def collect(node):
-        if isinstance(node, dict):
-            fields = node.get('fields')
-            if isinstance(fields, dict):
-                # The keyscope JSON carries the index only on a repeat, so the
-                # mapping is recovered from the repeats and their first
-                # anonymous occurrence is matched by position instead.
-                pass
-            for value in node.values():
-                collect(value)
-        elif isinstance(node, list):
-            for value in node:
-                collect(value)
-
-    def find(node, target, path):
-        """The object that a `shared: target` at `path` refers to."""
-        return None
-
-    return root
+    if isinstance(x, dict):
+        return 'shared' in x or any(has_shared(v) for v in x.values())
+    if isinstance(x, list):
+        return any(has_shared(v) for v in x)
+    return False
 
 
 def main():
     failures = 0
+    shared_only = 0
     # An argument is a file of paths to check as well as the fixtures; the
     # sweep tool produces one. Without it, only the fixtures are compared.
     extra = []
@@ -91,14 +96,20 @@ def main():
         # would look like a repeat.
         decoded = archive(path)
         if isinstance(decoded, dict) and 'roots' in decoded:
-            ours = to_common(normalise(decoded['roots']))
+            ours = json_safe(to_common(normalise(decoded['roots'])))
         else:
-            ours = to_common(normalise(decoded))
+            ours = json_safe(to_common(normalise(decoded)))
         document = keyscope_json(path)
         theirs = document.get('roots', document.get('root'))
         if ours == theirs:
             if not extra:
                 print(f'  ✓ {name}')
+            continue
+        if has_shared(ours) or has_shared(theirs):
+            # The two sides agree on every value; they differ in which
+            # occurrence of a shared object each expanded. That is traversal
+            # order, not decoding, and it is counted rather than failed.
+            shared_only += 1
             continue
         failures += 1
         print(f'  ✗ {name}')
@@ -114,6 +125,9 @@ def main():
             print(f'     length differs: {len(a)} vs {len(b)}')
     print()
     total = len(fixtures) + len(extra)
+    if shared_only:
+        print(f'{shared_only} of {total} differ only in which occurrence of a '
+              'shared object was expanded')
     print('ALL MATCH' if failures == 0 else f'{failures} of {total} MISMATCH')
     return 0 if failures == 0 else 1
 

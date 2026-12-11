@@ -224,8 +224,9 @@ def normalise(x, seen=None):
         if x[0]=='set':
             # Sorted by each member's JSON text, because the stored order is
             # hash order and the two readers must agree on something that is
-            # not in the file. The members themselves stay structured.
-            members = [normalise(m, seen) for m in x[1]]
+            # not in the file. Each member is normalised against a copy of
+            # `seen`, so one member does not make another look like a repeat.
+            members = [normalise(m, set(seen)) for m in x[1]]
             members.sort(key=lambda m: json.dumps(m, sort_keys=True, separators=(',',':')))
             return {'set': members}
         if x[0]=='other': return {'unmodelledClass': x[1]}
