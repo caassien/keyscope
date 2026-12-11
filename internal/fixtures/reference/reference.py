@@ -72,7 +72,18 @@ def freeze(k):
     """
     if isinstance(k, (str, int, float, bool, type(None))):
         return k
-    return ('__nonstring__', k)
+    return ('__nonstring__', _hashable(k))
+
+
+def _hashable(x):
+    """A copy of a decoded node that a `dict` will take as a key."""
+    if isinstance(x, dict):
+        return tuple(sorted((k, _hashable(v)) for k, v in x.items()))
+    if isinstance(x, (list, tuple)):
+        return tuple(_hashable(v) for v in x)
+    if isinstance(x, set):
+        return tuple(sorted(_hashable(v) for v in x))
+    return x
 
 
 def archive(path):
@@ -176,6 +187,26 @@ def archive(path):
     first = next(iter(roots))
     return {'root': roots[first], 'roots': roots, 'topScalars': {k: str(v) for k,v in scalars.items()}}
 
+def _hashable(x):
+    """A copy of a decoded node that a `dict` will take as a key."""
+    if isinstance(x, dict):
+        return tuple(sorted((k, _hashable(v)) for k, v in x.items()))
+    if isinstance(x, (list, tuple)):
+        return tuple(_hashable(v) for v in x)
+    if isinstance(x, set):
+        return tuple(sorted(_hashable(v) for v in x))
+    return x
+
+
+def _thaw(x):
+    """Turns a key frozen by `_hashable` back into a node."""
+    if isinstance(x, tuple) and x and isinstance(x[0], tuple) and len(x[0]) == 2:
+        return {k: _thaw(v) for k, v in x}
+    if isinstance(x, tuple):
+        return tuple(_thaw(v) for v in x)
+    return x
+
+
 def _key_text(k):
     """A dictionary key as keyscope would write it in JSON.
 
@@ -184,28 +215,29 @@ def _key_text(k):
     """
     if isinstance(k, tuple) and k and k[0] == '__nonstring__':
         # A key that was frozen because a dict would not take it.
-        return _key_text(k[1])
+        return _key_text(_thaw(k[1]))
     if isinstance(k, tuple):
         kind = k[0]
         if kind == 'uuid':
-            return json.dumps({'uuid': k[1]}, separators=(',',':'))
+            return json.dumps({'uuid': k[1]}, separators=(',', ':'))
         if kind == 'data':
-            return json.dumps({'data': k[1]}, separators=(',',':'))
+            return json.dumps({'data': k[1]}, separators=(',', ':'))
         if kind == 'date':
-            return json.dumps({'date': k[1]}, separators=(',',':'))
+            return json.dumps({'date': k[1]}, separators=(',', ':'))
         if kind == 'url':
-            return json.dumps({'url': k[1]}, separators=(',',':'))
+            return json.dumps({'url': k[1]}, separators=(',', ':'))
         if kind == 'other':
-            return json.dumps({'unmodelledClass': k[1]}, separators=(',',':'))
+            return json.dumps({'unmodelledClass': k[1]}, separators=(',', ':'))
         if kind == 'cycle':
-            return json.dumps({'cycle': True}, separators=(',',':'))
+            return json.dumps({'cycle': True}, separators=(',', ':'))
         if kind == 'opaque':
             fields = {fk: normalise(fv) for fk, fv in sorted(k[2].items())}
             return json.dumps(
                 {'unmodelledClass': k[1], 'fields': fields},
-                sort_keys=True, separators=(',',':'),
+                sort_keys=True, separators=(',', ':'),
             )
     return str(k)
+
 
 def normalise(x, seen=None):
     """Reduce both sides to a comparable form.
