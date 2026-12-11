@@ -1320,3 +1320,40 @@ test "graph: $top accepts every scalar type as metadata" {
     assert_true(a.top[0].1.contains(c.1), msg="\{c.1}: got \{a.top[0].1}")
   }
 }
+
+///|
+/// A file truncated inside its trailer is reported as truncated, not as a field
+/// with an impossible value.
+///
+/// The trailer's fields are read before the lengths they describe can be
+/// checked, so cutting a file short leaves whatever bytes happen to sit where
+/// the trailer should be. Those decode to widths like 99 or 113, and
+/// "offset table entry width: 99" is true and useless: nothing about the file
+/// says its width is 99, the bytes there are a fragment of an object.
+test "reject: a file cut short in its trailer says so" {
+  let whole = minimal_archive()
+  // Every length from the smallest a header needs up to one short of the whole
+  // file, so this cannot pass by covering only lengths that happen to work.
+  for n in 8..<whole.length() {
+    let cut : Array[Int32] = []
+    for i in 0..<n {
+      cut.push(whole[i])
+    }
+    let message = try {
+      let _ = parse_bplist(to_bytes(cut))
+      "decoded"
+    } catch {
+      e => e.to_string()
+    }
+    // Two shapes are acceptable and both name a length problem: the file is
+    // too short for a trailer at all, or the trailer it has describes a table
+    // that is not there. What is not acceptable is a field value, which is what
+    // the reader used to report.
+    assert_true(
+      message.contains("truncated") ||
+      message.contains("outside the file") ||
+      message.contains("outside the readable range"),
+      msg="\{n} bytes: \{message}",
+    )
+  }
+}

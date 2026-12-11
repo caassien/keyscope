@@ -255,14 +255,11 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
     raise Unsupported(what="binary plist version other than 00")
   }
   // The trailer is the last 32 bytes: six unused, then offset width, ref width,
-  // object count, root index and the offset-table offset.
+  // object count, root index and the offset-table offset. A file shorter than
+  // the header plus the trailer cannot hold both, and saying so is more useful
+  // than reporting a negative offset as though the arithmetic were meaningful.
   if b.length() < 40L {
-    raise OutOfBounds(
-      what="bplist trailer",
-      offset=b.length() - 32L,
-      size=32L,
-      limit=b.length(),
-    )
+    raise OutOfBounds(what="bplist trailer", offset=8L, size=32L, limit=b.length())
   }
   let trailer_at = b.length() - 32L
   let tc = Cursor::{ pos: trailer_at + 6L, }
@@ -271,6 +268,27 @@ pub fn parse_bplist(bytes : Bytes) -> Bplist raise KeyscopeError {
   let (object_count, tc) = b.read_u64(tc)
   let (top, tc) = b.read_u64(tc)
   let (table_at, _) = b.read_u64(tc)
+  // The trailer's own fields are read before the lengths they describe are
+  // checked, so a truncated file yields whatever bytes happen to sit where the
+  // trailer should be. Those produce implausible widths, and "the width is 101"
+  // is not what went wrong: the file is too short to have a trailer there.
+  //
+  // The two are told apart by whether the region the trailer describes lies
+  // inside the file. A genuine field error leaves the file self-consistent, so
+  // this reports truncation only when the arithmetic cannot work at all.
+  // A trailer whose own numbers are impossible was almost certainly read from
+  // the middle of a truncated file rather than written by a writer with a bug.
+  // `offset table entry width: 99` is true and useless; "the file is too short
+  // to hold what its trailer describes" is what a caller needs to hear.
+  if object_count <= 0L ||
+    object_count > 10_000_000L ||
+    table_at + object_count * offset_size.to_int64() > trailer_at ||
+    table_at < 8L {
+    raise Inconsistent(
+      what="offset table",
+      detail="lies outside the file, which a truncated one leaves behind",
+    )
+  }
   if offset_size == 0U || offset_size > 8U {
     raise BadValue(
       field="offset table entry width",
