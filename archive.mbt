@@ -177,6 +177,38 @@ priv struct ClassInfo {
 }
 
 ///|
+/// Whether a parsed plist claims to be a keyed archive.
+///
+/// The test is `$archiver`, because that is the one key every
+/// `NSKeyedArchiver` writes and no other plist does. `$objects` alone would be
+/// enough in practice, but it is a generic name a plist could use for
+/// anything.
+///
+/// This exists so that a caller looking at a directory can separate "not an
+/// archive" from "an archive that would not decode". Those are different
+/// answers and only the second is a bug. A sweep that ran them together
+/// reported 110360 archive failures on a machine holding about 20191
+/// archives, because every ordinary binary plist it declined was counted as a
+/// broken one.
+pub fn is_keyed_archive(bplist : Bplist) -> Bool {
+  let root = bplist.root
+  if root < 0L || root >= bplist.objects.length().to_int64() {
+    return false
+  }
+  match bplist.objects[root.to_int()] {
+    Plist::Dict(entries) => {
+      for pair in entries {
+        if pair.0 == "$archiver" {
+          return true
+        }
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+///|
 /// Reads a keyed archive from already-parsed plist bytes.
 ///
 /// The entry point a caller wants is `parse_archive`, which takes bytes; this

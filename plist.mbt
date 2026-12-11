@@ -22,6 +22,32 @@ pub const BPLIST_MAGIC : UInt32 = 0x6270_6C69 // 'bpli'
 pub const BPLIST_VERSION : UInt32 = 0x7374_3030 // 'st00'
 
 ///|
+/// Whether a buffer begins with the eight bytes `bplist00`.
+///
+/// All eight, not the first. Checking `bytes[0] == 0x62` looks like a magic
+/// check but only tests for a lowercase `b`, and every text file beginning
+/// with the word "bundle" passes it. That is not a hypothetical: a sweep over
+/// `/Applications` sent a `.css` and a `.h` to the parser and counted them as
+/// plist failures.
+///
+/// The parser itself makes the same check; this exists so a caller walking a
+/// directory can skip non-plists without paying for an exception per file.
+pub fn has_bplist_magic(bytes : Bytes) -> Bool {
+  if bytes.length() < 8 {
+    return false
+  }
+  let magic : Array[Int32] = [0x62, 0x70, 0x6C, 0x69, 0x73, 0x74, 0x30, 0x30]
+  let mut i = 0
+  while i < 8 {
+    if bytes.at(i).to_int() != magic[i] {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
 /// One value from a binary plist.
 ///
 /// `Uid` is not a plist type: it is the `CF$UID` object a keyed archive uses for
