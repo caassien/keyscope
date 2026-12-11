@@ -120,3 +120,12 @@ array 10
   str 🎛️🔬
   str ascii then 🎛️ then ascii
 end
+== urls.plist
+array 6
+  url file:///base/dir/leaf.caf
+  url file:///base/dir/sibling.caf
+  url file:///base/up.caf
+  url https://h.example/a/b/c/d
+  url https://h.example/root/x
+  url https://h.example/a/d?y=2
+end

@@ -122,3 +122,37 @@ do {
 do {
     write("root_string.plist", NSString(string: "just a string"))
 }
+
+// URLs written as references against another URL rather than as one absolute
+// string. This is the shape GarageBand's loop index uses for every entry: the
+// `NS.base` of the outer URL is an `NSURL` object, not a string. A reader that
+// insists on a string base reports the whole URL as an unmodelled class and
+// loses the value.
+//
+// The pairs are chosen so that resolution has to do real work: replace the
+// base's last segment, keep a trailing slash, climb out with "..", and stay
+// inside the authority when the path is root-relative.
+do {
+    let pairs: [(String, String)] = [
+        ("file:///base/dir/", "leaf.caf"),
+        ("file:///base/dir/leaf", "sibling.caf"),
+        ("file:///base/dir/", "../up.caf"),
+        ("https://h.example/a/b/", "c/d"),
+        ("https://h.example/a/b", "/root/x"),
+        ("https://h.example/a/b?x=1", "d?y=2"),
+    ]
+    // The relative NSURL itself is encoded, not its resolution: an archived
+    // absolute URL has a null base and a fully resolved relative part, which is
+    // the shape the other fixtures already cover.
+    let a = NSMutableArray()
+    for (base, rel) in pairs {
+        let b = URL(string: base)!
+        a.add(NSURL(string: rel, relativeTo: b)!)
+    }
+    let arch = NSKeyedArchiver()
+    arch.requiresSecureCoding = false
+    arch.encode(a, forKey: "root")
+    try! arch.encodedData.write(to: URL(fileURLWithPath: outDir)
+        .appendingPathComponent("urls.plist"))
+    print("urls.plist\t\(arch.encodedData.count) bytes")
+}

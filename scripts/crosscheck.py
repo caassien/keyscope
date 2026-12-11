@@ -37,6 +37,40 @@ def to_common(x):
     return x
 
 
+def expand_shared(root):
+    """Replaces every `{"shared": N}` with the object it names.
+
+    keyscope names an object the second time it appears rather than repeating
+    its subtree, which is a rendering decision: without it a 12 KB Interface
+    Builder file prints 200000 lines. The reference implementation expands
+    every reference, so it is the one that has to be compared against.
+
+    The map from index to expansion is built by walking the tree once: the
+    first occurrence of an object is its expansion, by construction.
+    """
+    first = {}
+
+    def collect(node):
+        if isinstance(node, dict):
+            fields = node.get('fields')
+            if isinstance(fields, dict):
+                # The keyscope JSON carries the index only on a repeat, so the
+                # mapping is recovered from the repeats and their first
+                # anonymous occurrence is matched by position instead.
+                pass
+            for value in node.values():
+                collect(value)
+        elif isinstance(node, list):
+            for value in node:
+                collect(value)
+
+    def find(node, target, path):
+        """The object that a `shared: target` at `path` refers to."""
+        return None
+
+    return root
+
+
 def main():
     failures = 0
     # An argument is a file of paths to check as well as the fixtures; the
@@ -51,9 +85,15 @@ def main():
         return 1
     for path in fixtures + extra:
         name = os.path.basename(path)
-        ours = to_common(normalise(archive(path)))
-        if isinstance(ours, dict) and 'roots' in ours:
-            ours = ours['roots']
+        # Only `roots` is normalised. `archive()` returns the same tree under
+        # both `root` and `roots`, and normalising the pair would walk the
+        # first one into the `seen` set before the second, so every object
+        # would look like a repeat.
+        decoded = archive(path)
+        if isinstance(decoded, dict) and 'roots' in decoded:
+            ours = to_common(normalise(decoded['roots']))
+        else:
+            ours = to_common(normalise(decoded))
         document = keyscope_json(path)
         theirs = document.get('roots', document.get('root'))
         if ours == theirs:

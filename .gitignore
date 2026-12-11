@@ -4,3 +4,7 @@ target/
 target
 .mooncakes/
 .moonagent/
+__pycache__/
+*.pyc
+bisect.coverage
+*.coverage
