@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.3.0
+
+Pointing the reader at every keyed archive on this machine — not only the
+`.plist` ones, which is where the previous count of 1588 came from — reached
+20979 files and found two bugs that the fixtures could not.
+
+### Breaking
+
+- `Node` gains `Opaque(oid, className, fields)`. An object whose class this
+  version does not model now carries the fields the archive stored for it rather
+  than being reduced to its class name. `Other(className)` remains for an object
+  whose fields could not be read at all. Code matching on `Node` needs the new
+  arm.
+- `Node` gains `Cycle` and `Shared(oid)`. An archive is a graph, not a tree, and
+  the two cases a walk of it has to name are a reference back into the path
+  being walked and a reference to an object already written out.
+
+### Fixed
+
+- **A URL whose base is another URL was reported as unmodelled.** `NS.base` was
+  only accepted as a string, but a reference archived against another reference
+  stores an `NSURL` there. Every one of GarageBand's 3579 loop-index files is
+  shaped this way, and each one lost its URL entirely.
+- **Relative URL resolution did not follow RFC 3986.** A plain relative path was
+  appended to the whole base path instead of replacing its last segment, so `d`
+  against `https://h.example/a/b` gave `https://h.example/a/b/d` rather than
+  `https://h.example/a/d`; `.` and `..` were not handled at all; and an absolute
+  reference was only recognised for four hard-coded schemes, so `s3://bucket/key`
+  was mangled. The resolution now follows section 5.3, and the tests compare
+  against the values `URL(string:relativeTo:)` produces.
+- **An unmodelled class discarded everything the object held.** 16597 of 20979
+  archives have one at the root — `LCFileData`, `NSIBObjectData`,
+  `NSManagedObjectModel` — and the reader reported a single line for each. The
+  object's fields are in the file whether or not their meaning is known; they
+  are now decoded and kept.
+- **A cyclic archive was rejected.** Once unmodelled classes were expanded, 2179
+  files hit the depth limit: a Core Data model's entity holds its attributes and
+  an attribute points back at the entity. A reference into the path being walked
+  is now reported as `Cycle` rather than walked until it fails.
+- **A shared object was expanded once per reference.** One `.nib` names the same
+  button from twelve hundred places; inlining it each time produced 200000 lines
+  of output from a 12 KB file, and the whole-machine sweep ran out of memory.
+  Objects are expanded once and later references are reported as `Shared(oid)`.
+- **A `$top` entry holding anything but a number or a string was rejected.**
+  GarageBand's impulse-response files put raw sample data in `$top`; 15 real
+  files were refused for carrying metadata the reader did not expect.
+
+### Added
+
+- `urls.plist` fixture: six URLs stored as references against another URL, so
+  the base-is-an-URL path and the resolution rules are covered by a file
+  Foundation wrote rather than by a hand-built one.
+
 ## 0.2.0
 
 Pointing the object layer at the 1588 keyed archives macOS actually ships — the

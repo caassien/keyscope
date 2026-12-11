@@ -101,10 +101,20 @@ fn main {
 - `Node::to_json()` — JSON
 
 `Node` carries `Null`, `Bool`, `Int`, `Uint`, `Real`, `Str`, `Data`, `Date`,
-`Uuid`, `Url`, `Set`, `Array` and `Dict`, plus `Other(className)` for a class
-this version does not model. The class name is kept so that an unmodelled object
-is visible rather than silently dropped. `Uint` exists because a writer may store
-an integer at sixteen bytes whose value does not fit in `Int64`.
+`Uuid`, `Url`, `Set`, `Array` and `Dict`, plus `Opaque(oid, className, fields)`
+for a class this version does not model. The class name is kept so that an
+unmodelled object is visibly unmodelled rather than passing as a dictionary, and
+its fields are kept so that its contents are not thrown away. `Other(className)`
+is the degenerate case where even the fields could not be read. `Uint` exists
+because a writer may store an integer at sixteen bytes whose value does not fit
+in `Int64`.
+
+Two more arms exist because an archive is a graph rather than a tree, and a
+tree-shaped answer cannot be produced from a graph without saying what happened
+at each junction. `Shared(oid)` is an object already written out elsewhere — one
+Interface Builder button is named from twelve hundred places, and repeating it
+each time turned a 12 KB file into 200000 lines. `Cycle` is a reference back into
+the path being walked, which a Core Data model does on purpose.
 
 ## Command line
 
@@ -127,10 +137,18 @@ Exit codes: `0` decoded, `1` not decodable, `2` bad arguments.
 - **`NSNumber` loses its declared type.** The archive records whether the value
   was stored as an integer or a real, and that is what comes out; it does not
   record whether the original was a `CGFloat`, an `Int32` or a `Double`.
-- **Custom `NSCoding` classes are reported as `Other(className)`.** A class that
-  implements its own `encode(with:)` stores arbitrary keys under its own name;
-  decoding those needs the class's definition, which the archive does not
-  carry.
+- **Custom `NSCoding` classes come out as `Opaque(className, fields)`.** A class
+  that implements its own `encode(with:)` stores arbitrary keys under its own
+  name; interpreting those needs the class's definition, which the archive does
+  not carry. They are decoded anyway, as a tree under the class name, because
+  the fields are in the file and most of what a reader wants is inside them: a
+  GarageBand loop is `LCFileData`, and its URL is three fields down. Nothing in
+  the output claims to know what a field means.
+- **Which occurrence of a shared object is the expanded one depends on
+  traversal order.** `Shared(oid)` names the second and later appearances, and
+  the first is expanded in place. That is a rendering decision made for size, not
+  a fact in the file: `oid` is the object's index in `$objects`, so a caller that
+  wants the graph rather than the tree can follow it back.
 - **This reads; it does not verify.** There is no integrity check in the format
   and none is attempted.
 
@@ -161,7 +179,7 @@ build hides the real failure next time. That job also regenerates the fixtures
 and fails if the committed bytes moved, which is the one check that genuinely
 needs Foundation.
 
-Eight mutations were applied to the decoder to check that the tests are not
+Fourteen mutations were applied to the decoder to check that the tests are not
 decorative, and each one broke at least one test:
 
 | Mutation | Caught by |
@@ -174,22 +192,33 @@ decorative, and each one broke at least one test:
 | UUID bytes reversed | `classes.plist` |
 | the `-0.0` sign dropped | `numbers.plist` |
 | keys sorted with `String::compare` instead of byte order | `sample.plist` |
+| dot-segment removal disabled | the URL resolution test |
+| a relative path appended instead of replacing the last segment | the URL resolution test |
+| a scheme recognised only by `://` | the URL scheme test |
+| an unmodelled class's fields dropped | the unmodelled-class test |
+| `$class` kept among an unmodelled object's fields | the unmodelled-class test |
+| a data value in `$top` refused | the `$top` metadata test |
 
 ## Against the real world
 
-Seven fixtures are a small sample. macOS itself is the larger one, so
+Eight fixtures are a small sample. macOS itself is the larger one, so
 `tools/sweep` reads every binary property list it can be pointed at:
 
 ```console
-$ find /System/Library /Library -name '*.plist' > /tmp/paths.txt
+$ find /System/Library /Library /Applications -type f > /tmp/paths.txt
 $ moon run tools/sweep --target native --release -- /tmp/paths.txt
-read 14183, failed 0, not a binary plist 0
+plists read 20979, plist failures 0, archives decoded 0, archive failures 0,
+  not a binary plist 0
 ```
 
-All 14183 decode. That sweep exercises the plist layer on real data, though,
-and only 1588 of those files are keyed archives — the object layer was being
-pointed at nothing. Running the object layer over those 1588 found four bugs,
-none of which any fixture could reach:
+20979 keyed archives, no failures. The count is larger than the 1588 an earlier
+sweep reported because that one only looked at files named `.plist`; the
+archives that matter most — Interface Builder `.nib` files, Core Data `.mom`
+models, GarageBand's `.loopdata` — have other names.
+
+Running the object layer over all of them found eight bugs that no fixture could
+reach, and every one of them was a file the reader had been quietly getting
+wrong:
 
 - **`$top` is not always one entry, and its scalars are not roots.** An
   Interface Builder file stores `IB.systemFontUpdateVersion` beside
@@ -200,12 +229,38 @@ none of which any fixture could reach:
 - **`$top` can hold several references.** `com.apple.networkextension.plist`
   puts four there. Reporting only the first reported a quarter of the file;
   `Archive::roots` now holds all of them.
-- **Dictionary keys are not always strings.** That same file keys a dictionary
-  by `NSUUID`. `Node::Dict` held `(String, Node)` pairs and rejected the file —
-  and Apple's own `plutil` refuses to convert it to JSON for the same reason.
-  Keys are nodes now, with `dict_get` and `dict_keys` for the common case.
+- **`$top` can hold any value at all.** GarageBand's impulse-response files put
+  raw sample data there. A reader that listed the types it expected rejected 15
+  files for carrying metadata it had not anticipated.
+- **Dictionary keys are not always strings.** That same network configuration
+  file keys a dictionary by `NSUUID`. `Node::Dict` held `(String, Node)` pairs
+  and rejected the file — and Apple's own `plutil` refuses to convert it to JSON
+  for the same reason. Keys are nodes now, with `dict_get` and `dict_keys` for
+  the common case.
 - **`$objects[0]` is the nil sentinel.** A reference to it means nothing; the
-  code returned the four-character string `"$null"`.
+  code returned the four-character string `"$null"`. A `"$null"` at any other
+  index is a string the file really contains, and one archive here has two.
+- **An unmodelled class is not an empty answer.** 16597 of the 20979 archives
+  have one at the root — `LCFileData`, `NSIBObjectData`, `NSManagedObjectModel`
+  — and the reader reported one line for each, discarding everything inside.
+  The fields are in the file whether or not their meaning is known; they are
+  decoded now.
+- **An archive is a graph, and it has cycles.** Once unmodelled classes were
+  expanded, 2179 files hit the depth limit: a Core Data model's entity holds its
+  attributes and an attribute points back at the entity. A reference back into
+  the path being walked is reported as `Cycle`.
+- **An archive is a graph, and it shares objects.** One `.nib` names the same
+  button from twelve hundred places. Inlining it each time produced 200000 lines
+  of output from a 12 KB file, and the whole-machine sweep ran out of memory.
+  Objects are expanded once, and a later reference is reported as `Shared(oid)`.
+
+The URL handling was wrong in two ways the fixtures could not see, because
+Foundation resolves a relative URL before archiving it. `NS.base` is an `NSURL`
+object rather than a string whenever one reference was archived against another
+— every one of GarageBand's 3579 loop-index files is shaped that way, and each
+lost its URL — and the resolution itself did not follow RFC 3986, so a plain
+relative path was appended to the whole base path instead of replacing its last
+segment. Both are fixed, and `urls.plist` now covers the shape.
 
 ### A second implementation
 
@@ -219,8 +274,8 @@ $ python3 scripts/crosscheck.py
   ...
 ALL MATCH
 
-$ python3 scripts/crosscheck.py /tmp/archives.txt
-1588 archives compared, 0 mismatched
+$ python3 scripts/crosscheck.py /tmp/live.txt
+20373 archives compared, 0 mismatched
 ```
 
 Writing it paid for itself twice over: it reproduced the UID width rule
