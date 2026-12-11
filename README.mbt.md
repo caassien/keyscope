@@ -275,13 +275,25 @@ $ python3 scripts/crosscheck.py
 ALL MATCH
 
 $ python3 scripts/crosscheck.py /tmp/live.txt
-20373 archives compared, 0 mismatched
+...
+1849 of 20373 differ only in which occurrence of a shared object was expanded
+ALL MATCH
 ```
 
-Writing it paid for itself twice over: it reproduced the UID width rule
+The second line is the honest limit of the comparison. Which occurrence of a
+shared object gets expanded and which get named depends on the order the tree is
+walked, and the two readers walk it with different dictionaries. That is a
+difference in presentation, so it is counted rather than failed; an archive with
+no shared object is compared in full, and a genuine disagreement about a value
+shows up there.
+
+Writing it paid for itself several times over. It reproduced the UID width rule
 (`0x80 0x01` is a one-byte UID whose value is 1, so the nibble is a width minus
 one) and the integer width rule (the nibble is a width *exponent*, so `0x13` is
-eight bytes) as bugs in itself — both of which `keyscope` already had right.
+eight bytes) as bugs in itself — both of which `keyscope` already had right. And
+pointing it at real files found two more: a `$null` at an index other than 0 was
+being read as the sentinel, and a dictionary keyed by an object was compared by
+its repr rather than by its contents.
 
 ## License
 

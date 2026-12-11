@@ -172,8 +172,16 @@ fn render_into(
       for item in items {
         match item {
           // A scalar has a complete one-line form, so it keeps it.
-          Null | Bool(_) | Int(_) | Uint(_) | Real(_) | Str(_) | Data(_) |
-          Date(_) | Uuid(_) | Url(_) => rendered.push((trim_node(item), false))
+          Null
+          | Bool(_)
+          | Int(_)
+          | Uint(_)
+          | Real(_)
+          | Str(_)
+          | Data(_)
+          | Date(_)
+          | Uuid(_)
+          | Url(_) => rendered.push((trim_node(item), false))
           // A container's summary is its kind and size, which two different
           // members can share. It is rendered in full instead.
           _ => {
