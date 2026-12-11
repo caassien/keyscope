@@ -684,3 +684,639 @@ test "graph: the nil sentinel decodes to null" {
   let a = parse_archive(to_bytes(bytes))
   assert_eq(a.root.render(""), "null\n")
 }
+
+///|
+/// A class the decoder does not model keeps the fields the archive stored.
+///
+/// Dropping them would be easy to reintroduce, because the class name alone
+/// looks like a complete answer, so the field is asserted by value. `$class` is
+/// the decoder's own bookkeeping and must not appear among the fields.
+test "graph: an unmodelled class keeps its fields" {
+  // `$objects` holds five entries, and a `CF$UID` names one of *those*, not one
+  // of the plist objects that make them up:
+  //
+  //   $objects[0]  object 11, the instance
+  //   $objects[1]  object 12, its $class entry
+  //   $objects[2]  object 21, the value 120.0
+  //   $objects[3]  object 19, "MyClass"
+  //   $objects[4]  object 20, "NSObject"
+  let objects : Array[Array[Int32]] = [
+    //  0  the archive dictionary
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 2),
+    //  1  "$version"
+    ascii("$version"),
+    //  2  "$archiver"
+    ascii("$archiver"),
+    //  3  "$top"
+    ascii("$top"),
+    //  4  "$objects"
+    ascii("$objects"),
+    //  5  100000
+    int_obj(100000),
+    //  6  "NSKeyedArchiver"
+    ascii("NSKeyedArchiver"),
+    //  7  $top = { root: uid 0 }
+    dict_obj([9], [10], 2),
+    //  8  $objects = [ 11, 12, 21, 19, 20 ]
+    array_obj([11, 12, 21, 19, 20], 2),
+    //  9  "root"
+    ascii("root"),
+    // 10  the UID naming $objects[0]
+    uid_obj(0),
+    // 11  the instance: { $class: uid 1, bpm: uid 2 }
+    dict_obj([13, 14], [15, 16], 2),
+    // 12  the $class entry: { $classes: [ uid 3, uid 4 ] }
+    dict_obj([17], [18], 2),
+    // 13  "$class"
+    ascii("$class"),
+    // 14  "bpm"
+    ascii("bpm"),
+    // 15  uid 1, the $class entry
+    uid_obj(1),
+    // 16  uid 2, the value
+    uid_obj(2),
+    // 17  "$classes"
+    ascii("$classes"),
+    // 18  the chain, most specific first. Its entries are *object* indices,
+    // and they happen to be the same numbers as the $objects positions here,
+    // which makes a mistake in either direction invisible: entries 3 and 4
+    // hold "MyClass" and "NSObject".
+    array_obj([19, 20], 2),
+    // 19  "MyClass"
+    ascii("MyClass"),
+    // 20  "NSObject"
+    ascii("NSObject"),
+    // 21  120.0 as a four-byte real
+    concat([[0x22], be(0x42F00000, 4)]),
+  ]
+  // References are two bytes wide: the table has 22 entries and a one-byte
+  // reference holds only 0..255, which it would wrap at 21 without complaint.
+  let (bytes, _) = build(objects, 0, 2)
+  let a = parse_archive(to_bytes(bytes))
+  let text = a.root.render("")
+  assert_true(text.contains("other MyClass"), msg=text)
+  assert_true(text.contains("field bpm"), msg=text)
+  assert_true(text.contains("real 120.0"), msg=text)
+  assert_false(
+    text.contains("$class"),
+    msg="bookkeeping leaked into fields: \{text}",
+  )
+}
+
+///|
+/// A `$top` entry may hold any value, not just a number or a string.
+///
+/// GarageBand's impulse-response files put raw sample data in `$top` under keys
+/// like `Channel0`, and refusing it rejected 15 real files. The rule a reader
+/// should apply is "a reference is a root, anything else is metadata" rather
+/// than "these five types are the ones I expected".
+test "graph: a data value in $top is metadata" {
+  // $top = { root: uid 0, blob: <data 01 02> }; $objects = [ "hello" ]
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 1), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    // $top holds a reference and a data value.
+    dict_obj([9, 10], [11, 12], 1), // 7
+    array_obj([13], 1), // 8
+    ascii("root"), // 9
+    ascii("blob"), // 10
+    uid_obj(0), // 11
+    [0x42, 0x01, 0x02], // 12  a two-byte data object
+    ascii("hello"), // 13
+  ]
+  let (bytes, _) = build(objects, 0, 1)
+  let a = parse_archive(to_bytes(bytes))
+  assert_eq(a.root_key, "root")
+  assert_eq(a.root.render(""), "str hello\n")
+  assert_eq(a.top.length(), 1)
+  assert_eq(a.top[0].0, "blob")
+  assert_eq(a.top[0].1, "data 0102")
+}
+
+///|
+/// The archive dictionary's own fields are each checked, and each rejection
+/// names the field it is about.
+///
+/// These were uncovered by the fixtures for the obvious reason: Foundation does
+/// not write a malformed archive, so no fixture can reach them. A test that
+/// only asserts "an error was raised" would pass on the wrong error, so each
+/// expected message is written out.
+fn refusal(objects : Array[Array[Int32]]) -> String {
+  let (bytes, _) = build(objects, 0, 1)
+  try {
+    let a = parse_archive(to_bytes(bytes))
+    "no error; root is \{a.root.render("")}"
+  } catch {
+    Inconsistent(what~, detail~) => "\{what}: \{detail}"
+    BadValue(field~, value~) => "\{field}: \{value}"
+    e => "wrong error kind: \{e.to_string()}"
+  }
+}
+
+///|
+/// The root object must be a dictionary.
+test "reject: an archive root that is not a dictionary" {
+  let objects = minimal_archive_objects()
+  // The root object becomes a string instead of the archive dictionary.
+  objects[0] = ascii("not a dictionary")
+  assert_eq(refusal(objects), "archive: the root object is not a dictionary")
+}
+
+///|
+/// `$version` must be present and must be an integer.
+test "reject: $version is missing or not an integer" {
+  let missing = minimal_archive_objects()
+  // Keep $archiver, $top and $objects; drop $version.
+  missing[0] = dict_obj([2, 3, 4], [6, 7, 10], 1)
+  assert_eq(refusal(missing), "archive: $version is missing")
+  let wrong = minimal_archive_objects()
+  // $version now names the string "hello" instead of the integer 100000.
+  wrong[0] = dict_obj([1, 2, 3, 4], [11, 6, 7, 10], 1)
+  assert_eq(refusal(wrong), "$version: not an integer")
+}
+
+///|
+/// `$archiver` must be present and must be a string.
+test "reject: $archiver is missing or not a string" {
+  let missing = minimal_archive_objects()
+  missing[0] = dict_obj([1, 3, 4], [5, 7, 10], 1)
+  assert_eq(refusal(missing), "archive: $archiver is missing")
+  let wrong = minimal_archive_objects()
+  // $archiver now names the integer 100000.
+  wrong[0] = dict_obj([1, 2, 3, 4], [5, 5, 7, 10], 1)
+  assert_eq(refusal(wrong), "$archiver: not a string")
+}
+
+///|
+/// `$top` must be present, must be a dictionary, and must not be empty.
+test "reject: $top is missing, is not a dictionary, or is empty" {
+  let missing = minimal_archive_objects()
+  missing[0] = dict_obj([1, 2, 4], [5, 6, 10], 1)
+  assert_eq(refusal(missing), "archive: $top is missing")
+  let wrong = minimal_archive_objects()
+  // $top now names the string "hello".
+  wrong[0] = dict_obj([1, 2, 3, 4], [5, 6, 11, 10], 1)
+  assert_eq(refusal(wrong), "$top: not a dictionary")
+  let empty = minimal_archive_objects()
+  // $top becomes an empty dictionary.
+  empty[7] = dict_obj([], [], 1)
+  assert_eq(refusal(empty), "$top: is empty")
+}
+
+///|
+/// A `$top` entry whose reference is past the end of the table is refused, and
+/// the value it named is reported.
+test "reject: a $top reference past the end of the table" {
+  let objects = minimal_archive_objects()
+  // The UID that names $objects[0] becomes one naming $objects[200].
+  objects[9] = [0x81, 0x00, 200]
+  assert_eq(refusal(objects), "root object index: 200")
+}
+
+///|
+/// A `$top` that names no reference at all has nothing to decode.
+///
+/// This is distinct from an empty `$top`: the entries are there, but every one
+/// of them is metadata. Reporting the archive as empty would be wrong about
+/// which of the two mistakes the file made.
+test "reject: a $top naming no object" {
+  let objects = minimal_archive_objects()
+  // $top = { version: 5 }, with no reference in it.
+  objects[7] = dict_obj([8], [5], 1)
+  objects[8] = ascii("version")
+  assert_eq(refusal(objects), "$top: names no object to decode")
+}
+
+///|
+/// A `$class` that points outside the table is refused.
+test "reject: a $class reference past the end of the table" {
+  let objects : Array[Array[Int32]] = []
+  for o in minimal_archive_objects() {
+    objects.push(o)
+  }
+  // Give $objects[0] a $class that names $objects[200].
+  objects.push(ascii("$class")) // 12
+  objects.push([0x81, 0x00, 200]) // 13  a UID naming entry 200
+  objects[11] = dict_obj([12], [13], 1)
+  // The string at 11 was the root; make the root a classed object instead.
+  objects[10] = array_obj([14], 1) // 14, built below
+  objects.push(dict_obj([12], [13], 1)) // 14
+  assert_eq(refusal(objects), "$class reference: 200")
+}
+
+///|
+/// A `$class` entry with no `$classes` array, or a `$classes` array holding a
+/// non-string, is refused.
+test "reject: a malformed $class entry" {
+  // $objects = [ the instance, the $class entry ]
+  // The instance names entry 1 as its $class; entry 1 is a dictionary with no
+  // `$classes` key, which is the shape a truncated writer would leave.
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 1), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    dict_obj([9], [10], 1), // 7  $top = { root: uid 0 }
+    array_obj([12, 13], 1), // 8  $objects
+    ascii("root"), // 9
+    uid_obj(0), // 10
+    ascii("$class"), // 11
+    dict_obj([11], [14], 1), // 12 the instance: $class = uid 1
+    dict_obj([], [], 1), // 13 the $class entry, with no $classes
+    uid_obj(1), // 14
+  ]
+  assert_eq(refusal(objects), "$class: has no $classes array")
+}
+
+///|
+/// A `$classes` array holding something that is not a string is refused.
+test "reject: a $classes entry that is not a string" {
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 1), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    dict_obj([9], [10], 1), // 7
+    array_obj([12, 13], 1), // 8
+    ascii("root"), // 9
+    uid_obj(0), // 10
+    ascii("$class"), // 11
+    dict_obj([11], [14], 1), // 12 the instance
+    dict_obj([15], [16], 1), // 13 the $class entry
+    uid_obj(1), // 14
+    ascii("$classes"), // 15
+    array_obj([5], 1), // 16 $classes = [ the integer 100000 ]
+  ]
+  assert_eq(refusal(objects), "$classes: an entry is not a string")
+}
+
+///|
+/// A `$class` reference pointing at something that is not a dictionary is
+/// refused.
+test "reject: a $class pointing at a non-dictionary" {
+  let objects : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 1), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    dict_obj([9], [10], 1), // 7
+    array_obj([12, 13], 1), // 8
+    ascii("root"), // 9
+    uid_obj(0), // 10
+    ascii("$class"), // 11
+    dict_obj([11], [14], 1), // 12 the instance
+    ascii("not a dictionary"), // 13 the $class target
+    uid_obj(1), // 14
+  ]
+  assert_eq(
+    refusal(objects),
+    "$class reference: points at an object that is not a dictionary",
+  )
+}
+
+///|
+/// An archive whose root is one object of the named class, holding one field.
+///
+/// The field's key is part of the call because each modelled class reads a
+/// different one (`NS.number`, `NS.string`, `NS.time`, ...), and a test that
+/// wants to see a value come out has to store it where the class looks.
+///
+/// `$objects` layout, which the indices below refer to:
+///
+///   0  the instance
+///   1  its `$class` entry
+///   2  the field's value
+///   3  the class name
+///   4  "NSObject"
+///
+/// Everything else is the archive's own structure and comes before or after
+/// that block.
+fn object_with(
+  class_name : String,
+  field_key : String,
+  value : Array[Int32],
+) -> Array[Array[Int32]] {
+  [
+    //  0  the archive dictionary
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 1),
+    //  1..4  its four keys
+    ascii("$version"),
+    ascii("$archiver"),
+    ascii("$top"),
+    ascii("$objects"),
+    //  5  the version
+    int_obj(100000),
+    //  6  the archiver name
+    ascii("NSKeyedArchiver"),
+    //  7  $top = { root: uid 0 }
+    dict_obj([9], [10], 1),
+    //  8  $objects = [ 11, 12, 13, 16, 17 ]: the instance, its class
+    //     entry, the value, and the two class names.
+    array_obj([11, 12, 13, 16, 17], 1),
+    //  9  "root"
+    ascii("root"),
+    // 10  uid 0
+    uid_obj(0),
+    // 11  the instance: { $class: uid 1, <field_key>: uid 2 }
+    dict_obj([14, 15], [20, 13], 1),
+    // 12  the $class entry: { $classes: [ uid 3, uid 4 ] }
+    dict_obj([18], [19], 1),
+    // 13  the field's value, supplied by the caller
+    value,
+    // 14  "$class"
+    ascii("$class"),
+    // 15  the field's key
+    ascii(field_key),
+    // 16  the class name
+    ascii(class_name),
+    // 17  "NSObject"
+    ascii("NSObject"),
+    // 18  "$classes"
+    ascii("$classes"),
+    // 19  the chain: objects 16 and 17, the two class names
+    array_obj([16, 17], 1),
+    // 20  uid 1, which names $objects[1] - the $class entry
+    uid_obj(1),
+  ]
+}
+
+///|
+/// Renders the single object an `object_with` archive holds.
+fn root_text(
+  class_name : String,
+  field_key : String,
+  value : Array[Int32],
+) -> String raise {
+  let (bytes, _) = build(object_with(class_name, field_key, value), 0, 1)
+  parse_archive(to_bytes(bytes)).root.render("")
+}
+
+///|
+/// An eight-byte real object.
+///
+/// Eight bytes rather than four because a four-byte float is a different value:
+/// 1.5 round-trips, but the width in the file is what decides how the reader
+/// reads it, and a test that used the narrow one would not exercise the wide
+/// path the fixtures use.
+fn real_obj(d : Double) -> Array[Int32] {
+  let bits = d.reinterpret_as_uint64().reinterpret_as_int64()
+  concat([
+    [0x23],
+    be((bits >> 32).to_int(), 4),
+    be((bits & 0xFFFF_FFFFL).to_int(), 4),
+  ])
+}
+
+///|
+/// Each modelled class reads its own payload key, and the node type it
+/// produces is asserted individually.
+///
+/// The fixtures exercise all of these, but through the differential test, which
+/// only says the whole rendering matched. A branch that produced a plausible
+/// wrong answer would pass there if no fixture happened to contain that class;
+/// these pin each one down.
+test "class: each modelled class produces its node" {
+  // Numbers: the boolean flag and the two numeric widths.
+  assert_eq(root_text("__NSCFBoolean", "NS.number", int_obj(1)), "bool true\n")
+  assert_eq(root_text("__NSCFBoolean", "NS.number", int_obj(0)), "bool false\n")
+  assert_eq(root_text("NSNumber", "NS.number", int_obj(42)), "int 42\n")
+  assert_eq(root_text("__NSCFNumber", "NS.number", real_obj(1.5)), "real 1.5\n")
+  // A string.
+  assert_eq(root_text("NSString", "NS.string", ascii("hi")), "str hi\n")
+  assert_eq(root_text("NSMutableString", "NS.string", ascii("hi")), "str hi\n")
+  // A date stored as a real, and one stored as an integer. Foundation writes
+  // the first; the second is legal and a reader that only accepted a real
+  // would reject it.
+  assert_eq(root_text("NSDate", "NS.time", real_obj(0.0)), "date 0.0\n")
+  assert_eq(root_text("__NSDate", "NS.time", int_obj(7200)), "date 7200.0\n")
+  // A byte string, including the empty one.
+  assert_eq(root_text("NSData", "NS.data", [0x42, 0xDE, 0xAD]), "data dead\n")
+  assert_eq(root_text("NSMutableData", "NS.data", [0x40]), "data \n")
+  // A UUID.
+  assert_eq(
+    root_text(
+      "NSUUID",
+      "NS.uuidbytes",
+      concat([
+        // 0x4F means "data, count stored separately"; the count is sixteen,
+        // which is an integer object of its own.
+        [0x4F],
+        int_obj(16),
+        [
+          0x6F, 0x96, 0x19, 0xFF, 0x8B, 0x86, 0xD0, 0x11, 0xB4, 0x2D, 0x00, 0xC0,
+          0x4F, 0xC9, 0x64, 0xFF,
+        ],
+      ]),
+    ),
+    "uuid 6f9619ff-8b86-d011-b42d-00c04fc964ff\n",
+  )
+  // NSNull is a class with no payload at all.
+  assert_eq(root_text("NSNull", "unused", int_obj(0)), "null\n")
+}
+
+///|
+/// A modelled class whose payload key is missing is reported as unmodelled
+/// rather than as a wrong value.
+///
+/// This is the difference between "the file says this is a string and it is
+/// not there" and "the value is empty": a reader that fell back to a default
+/// would report a string that the archive does not contain.
+test "class: a modelled class with no payload is unmodelled" {
+  // The key is deliberately not the one the class looks for.
+  assert_eq(
+    root_text("NSString", "NS.wrong", ascii("ignored")),
+    "other NSString\n",
+  )
+  assert_eq(root_text("NSData", "NS.wrong", ascii("ignored")), "other NSData\n")
+}
+
+///|
+/// An archive built from a flat object list.
+///
+/// `objects[i]` is what `uid i` names, because a `CF$UID` holds an index into
+/// `$objects` and nothing else. The four archive keys, the version, the
+/// archiver name, `$top` and its key sit at the front of the plist's object
+/// table, which is why the plist indices below start at 0 and the `$objects`
+/// entries are appended after them.
+///
+/// The caller refers to its own objects by their `$objects` index, counting
+/// from zero.
+fn flat_archive(objects : Array[Array[Int32]]) -> Array[Array[Int32]] {
+  let refs : Array[Int32] = []
+  let header_count = 11
+  for i in 0..<objects.length() {
+    refs.push(header_count + i)
+  }
+  let table : Array[Array[Int32]] = [
+    dict_obj([1, 2, 3, 4], [5, 6, 7, 8], 2), // 0
+    ascii("$version"), // 1
+    ascii("$archiver"), // 2
+    ascii("$top"), // 3
+    ascii("$objects"), // 4
+    int_obj(100000), // 5
+    ascii("NSKeyedArchiver"), // 6
+    dict_obj([9], [10], 2), // 7  $top = { root: uid 0 }
+    array_obj(refs, 2), // 8  $objects
+    ascii("root"), // 9
+    uid_obj(0), // 10
+  ]
+  for o in objects {
+    table.push(o)
+  }
+  table
+}
+
+///|
+/// A dictionary with no `$class` is decoded as a plain value.
+///
+/// Foundation does not write one, but the format allows it and the decoder has
+/// a branch for it. It is also the only route to the array and nested-dictionary
+/// arms of `value_node`: a container named through `NS.objects` goes through
+/// `reference_node` instead, so no fixture can reach them.
+///
+/// Every UID below is an index into `$objects`, whose entries are the ten plist
+/// objects from 11 onwards:
+///
+///   0 the dictionary   4 "flag"    8 uid 2
+///   1 true             5 "list"    9 uid 3
+///   2 the array        6 "nested" 10 uid 3
+///   3 the inner dict   7 "inner"  11 uid 5
+///                                 12 uid 5
+test "graph: a plain dictionary decodes plist values" {
+  let header = 11
+  let (bytes, _) = build(
+    flat_archive([
+      // $objects[0]: { flag: uid 1, list: uid 2, nested: uid 3 }
+      dict_obj(
+        [header + 4, header + 5, header + 6],
+        [header + 8, header + 9, header + 10],
+        2,
+      ),
+      // $objects[1]: true
+      [0x09],
+      // $objects[2]: [ uid 3, uid 5 ]
+      array_obj([header + 11, header + 12], 2),
+      // $objects[3]: { inner: uid 5 }
+      dict_obj([header + 7], [header + 12], 2),
+      ascii("flag"), // $objects[4]
+      ascii("list"), // $objects[5]
+      ascii("nested"), // $objects[6]
+      ascii("inner"), // $objects[7]
+      uid_obj(1), // $objects[8]
+      uid_obj(2), // $objects[9]
+      uid_obj(3), // $objects[10]
+      uid_obj(3), // $objects[11]
+      uid_obj(13), // $objects[12]: the integer
+      int_obj(7), // $objects[13]
+    ]),
+    0,
+    2,
+  )
+  let text = parse_archive(to_bytes(bytes)).root.render("")
+  assert_true(text.contains("key flag"), msg=text)
+  assert_true(text.contains("bool true"), msg=text)
+  assert_true(text.contains("key list"), msg=text)
+  assert_true(text.contains("array 2"), msg=text)
+  assert_true(text.contains("key inner"), msg=text)
+  // The integer, reached through the array rather than through the dictionary.
+  assert_true(text.contains("int 7"), msg=text)
+}
+
+///|
+/// A set and an array of references differ only in their class name, and must
+/// stay distinguishable: rendering a set as an ordered list claims an order the
+/// file does not have.
+test "class: a set and an array of references" {
+  assert_eq(
+    classed_collection("NSSet"),
+    "set 2\n  element str a\n  element str b\nend\n",
+  )
+  assert_eq(
+    classed_collection("__NSArrayI"),
+    "array 2\n  str b\n  str a\nend\n",
+  )
+}
+
+///|
+/// Renders an object of `class_name` holding `NS.objects = [ "b", "a" ]`.
+///
+///   $objects[0] the instance  4 "b"       8 "NS.objects"
+///   $objects[1] its $class    5 "a"       9 "$classes"
+///   $objects[2] the members   6 class     10 uid 1
+///   $objects[3] "NSObject"    7 "$class"
+fn classed_collection(class_name : String) -> String raise {
+  let header = 11
+  let (bytes, _) = build(
+    flat_archive([
+      // $objects[0]: { $class: uid 1, NS.objects: uid 2 }
+      dict_obj([header + 7, header + 8], [header + 10, header + 2], 2),
+      // $objects[1]: { $classes: <the chain array> }. The chain is a direct
+      // reference to an array, not a UID: `read_class_chain` reads it from the
+      // same object table entry rather than following anything.
+      dict_obj([header + 9], [header + 11], 2),
+      // $objects[2]: the members
+      array_obj([header + 4, header + 5], 2),
+      ascii("NSObject"), // $objects[3]
+      ascii("b"), // $objects[4]
+      ascii("a"), // $objects[5]
+      ascii(class_name), // $objects[6]
+      ascii("$class"), // $objects[7]
+      ascii("NS.objects"), // $objects[8]
+      ascii("$classes"), // $objects[9]
+      uid_obj(1), // $objects[10]
+      array_obj([header + 6, header + 3], 2), // $objects[11]: the chain
+    ]),
+    0,
+    2,
+  )
+  parse_archive(to_bytes(bytes)).root.render("")
+}
+
+///|
+/// Every scalar type a `$top` entry can hold is accepted as metadata.
+///
+/// The rule is "a reference is a root, anything else is metadata". Each type
+/// below was rejected at some point by a reader that listed the ones it
+/// expected, so each is asserted rather than assumed.
+test "graph: $top accepts every scalar type as metadata" {
+  let cases : Array[(Array[Int32], String)] = [
+    (int_obj(7), "7"),
+    (ascii("text"), "text"),
+    (real_obj(1.5), "1.5"),
+    ([0x09], "true"),
+    ([0x42, 0xAA, 0xBB], "data aabb"),
+    ([0x00], "null"),
+    ([0x33, 0, 0, 0, 0, 0, 0, 0, 0], "date 0"),
+  ]
+  for c in cases {
+    // $top = { root: uid 0, extra: <the value> }. `extra` is a direct plist
+    // value rather than a UID, which is what makes it metadata.
+    let objects = flat_archive([ascii("payload")])
+    // The four objects appended below start at index 12, which is where
+    // `flat_archive`'s eleven-object header ends.
+    objects[7] = dict_obj([12, 13], [14, 15], 2)
+    objects.push(ascii("root")) // 12
+    objects.push(ascii("extra")) // 13
+    objects.push(uid_obj(0)) // 14
+    objects.push(c.0) // 15: the metadata value itself
+    let (bytes, _) = build(objects, 0, 2)
+    let a = parse_archive(to_bytes(bytes))
+    assert_eq(a.root_key, "root")
+    assert_eq(a.top.length(), 1, msg=c.1)
+    assert_true(a.top[0].1.contains(c.1), msg="\{c.1}: got \{a.top[0].1}")
+  }
+}

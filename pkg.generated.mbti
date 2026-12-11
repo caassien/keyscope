@@ -70,6 +70,9 @@ pub(all) enum Node {
   Array(Array[Node])
   Set(Array[Node])
   Dict(Array[(Node, Node)])
+  Opaque(oid~ : Int32, className~ : String, fields~ : Array[(Node, Node)])
+  Shared(oid~ : Int32)
+  Cycle
   Other(className~ : String)
 }
 pub fn Node::dict_get(Self, String) -> Self?

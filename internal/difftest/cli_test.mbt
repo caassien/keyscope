@@ -183,6 +183,16 @@ test "render: every node type has a text form" {
     ),
     (@lib.Url("https://example.invalid/a"), "url https://example.invalid/a\n"),
     (@lib.Other(className="MyClass"), "other MyClass\n"),
+    // An unmodelled class keeps its fields, sorted the same way a dictionary's
+    // keys are, so that two archives differing only in stored order render the
+    // same.
+    (
+      @lib.Opaque(oid=7, className="LCFileData", fields=[
+        (@lib.Str("bpm"), @lib.Real(120.0)),
+        (@lib.Str("fileURL"), @lib.Url("file:///a.caf")),
+      ]),
+      "other LCFileData\n  field bpm\n    real 120.0\n  field fileURL\n    url file:///a.caf\nend\n",
+    ),
     (@lib.Array([@lib.Int(1L)]), "array 1\n  int 1\nend\n"),
     (
       @lib.Set([@lib.Str("b"), @lib.Str("a")]),
@@ -216,6 +226,12 @@ test "render: every node type has a JSON form" {
     (@lib.Uuid("u"), "{\"uuid\":\"u\"}"),
     (@lib.Url("v"), "{\"url\":\"v\"}"),
     (@lib.Other(className="MyClass"), "{\"unmodelledClass\":\"MyClass\"}"),
+    (
+      @lib.Opaque(oid=7, className="LCFileData", fields=[
+        (@lib.Str("bpm"), @lib.Real(120.0)),
+      ]),
+      "{\"unmodelledClass\":\"LCFileData\",\"fields\":{\"bpm\":120.0}}",
+    ),
     (@lib.Array([@lib.Int(1L)]), "[1]"),
     (@lib.Set([@lib.Str("only")]), "{\"set\":[\"only\"]}"),
     (@lib.Dict([(@lib.Str("a"), @lib.Int(1L))]), "{\"a\":1}"),

@@ -13,7 +13,7 @@
 /// compare the two outputs line for line instead of comparing trees.
 pub fn Node::render(self : Node, indent : String) -> String {
   let out = StringBuilder()
-  render_into(self, indent, out)
+  render_into(self, indent, out, [])
   out.to_string()
 }
 
@@ -37,6 +37,9 @@ fn trim_node(n : Node) -> String {
     Array(a) => "array \{a.length()}"
     Set(a) => "set \{a.length()}"
     Dict(d) => "dict \{d.length()}"
+    Opaque(className~, ..) => "other \{className}"
+    Shared(oid~) => "shared \{oid}"
+    Cycle => "cycle"
     Other(className~) => "other \{className}"
   }
 }
@@ -101,7 +104,7 @@ fn json_key(n : Node, out : StringBuilder) -> Unit {
     Str(s) => json_string(s, out)
     _ => {
       let inner = StringBuilder()
-      json_into(n, inner)
+      json_into(n, inner, [])
       json_string(inner.to_string(), out)
     }
   }
@@ -125,7 +128,18 @@ fn key_text(n : Node) -> String {
 
 ///|
 /// Appends one node, recursing into containers.
-fn render_into(n : Node, indent : String, out : StringBuilder) -> Unit {
+///
+/// `seen` holds the object indices already written out. An archive is a graph
+/// and a node reached a second time is the same node; expanding it again is
+/// what turned a 12 KB Interface Builder file into 200000 lines, because one
+/// button is named from twelve hundred places. A second visit prints a marker
+/// instead, which is the fact a reader needs, without the repetition.
+fn render_into(
+  n : Node,
+  indent : String,
+  out : StringBuilder,
+  seen : Array[Int32],
+) -> Unit {
   match n {
     Null => out.write_string("\{indent}null\n")
     Bool(b) => out.write_string("\{indent}bool \{b}\n")
@@ -140,7 +154,7 @@ fn render_into(n : Node, indent : String, out : StringBuilder) -> Unit {
     Array(items) => {
       out.write_string("\{indent}array \{items.length()}\n")
       for item in items {
-        render_into(item, indent + "  ", out)
+        render_into(item, indent + "  ", out, seen)
       }
       out.write_string("\{indent}end\n")
     }
@@ -164,11 +178,29 @@ fn render_into(n : Node, indent : String, out : StringBuilder) -> Unit {
       out.write_string("\{indent}dict\n")
       for pair in sorted_entries(entries) {
         out.write_string("\{indent}  key \{key_text(pair.0)}\n")
-        render_into(pair.1, indent + "    ", out)
+        render_into(pair.1, indent + "    ", out, seen)
+      }
+      out.write_string("\{indent}end\n")
+    }
+    Opaque(oid~, className~, fields~) => {
+      // An object already written out is named rather than repeated. The class
+      // name alone would say nothing about what the object held, and the fields
+      // are in the file whether or not their meaning is known.
+      if seen.contains(oid) {
+        out.write_string("\{indent}shared \{oid}\n")
+        return
+      }
+      seen.push(oid)
+      out.write_string("\{indent}other \{className}\n")
+      for pair in sorted_entries(fields) {
+        out.write_string("\{indent}  field \{key_text(pair.0)}\n")
+        render_into(pair.1, indent + "    ", out, seen)
       }
       out.write_string("\{indent}end\n")
     }
     Other(className~) => out.write_string("\{indent}other \{className}\n")
+    Cycle => out.write_string("\{indent}cycle\n")
+    Shared(oid~) => out.write_string("\{indent}shared \{oid}\n")
   }
 }
 
@@ -231,13 +263,13 @@ pub fn hex_bytes(b : Bytes) -> String {
 /// byte string in JSON at all.
 pub fn Node::to_json(self : Node) -> String {
   let out = StringBuilder()
-  json_into(self, out)
+  json_into(self, out, [])
   out.to_string()
 }
 
 ///|
 /// Appends a node as JSON, recursing into containers.
-fn json_into(n : Node, out : StringBuilder) -> Unit {
+fn json_into(n : Node, out : StringBuilder, seen : Array[Int32]) -> Unit {
   match n {
     Null => out.write_string("null")
     Bool(b) => out.write_string(if b { "true" } else { "false" })
@@ -266,14 +298,24 @@ fn json_into(n : Node, out : StringBuilder) -> Unit {
       out.write_string("}")
     }
     Set(items) => {
-      // A JSON array is the only shape available; the members are sorted so the
-      // output is stable, and the wrapping object says it was a set.
+      // A JSON array is the only shape available; the wrapping object says the
+      // order was not meaningful. The members are sorted by their own JSON text
+      // so that two archives holding the same set render identically - the file
+      // stores them in hash order, which differs between runs.
+      let rendered : Array[String] = []
+      for item in items {
+        let one = StringBuilder()
+        json_into(item, one, seen.copy())
+        rendered.push(one.to_string())
+      }
+      let copy = rendered.copy()
+      copy.sort_by(fn(a : String, b : String) { compare_keys(a, b) })
       out.write_string("{\"set\":[")
-      for i in 0..<items.length() {
+      for i in 0..<copy.length() {
         if i > 0 {
           out.write_string(",")
         }
-        json_into(items[i], out)
+        out.write_string(copy[i])
       }
       out.write_string("]}")
     }
@@ -283,7 +325,7 @@ fn json_into(n : Node, out : StringBuilder) -> Unit {
         if i > 0 {
           out.write_string(",")
         }
-        json_into(items[i], out)
+        json_into(items[i], out, seen)
       }
       out.write_string("]")
     }
@@ -296,13 +338,41 @@ fn json_into(n : Node, out : StringBuilder) -> Unit {
         }
         json_key(sorted[i].0, out)
         out.write_string(":")
-        json_into(sorted[i].1, out)
+        json_into(sorted[i].1, out, seen)
       }
       out.write_string("}")
+    }
+    Opaque(oid~, className~, fields~) => {
+      if seen.contains(oid) {
+        out.write_string("{\"shared\":")
+        out.write_string(oid.to_string())
+        out.write_string("}")
+        return
+      }
+      seen.push(oid)
+      out.write_string("{\"unmodelledClass\":")
+      json_string(className, out)
+      out.write_string(",\"fields\":{")
+      let sorted = sorted_entries(fields)
+      for i in 0..<sorted.length() {
+        if i > 0 {
+          out.write_string(",")
+        }
+        json_key(sorted[i].0, out)
+        out.write_string(":")
+        json_into(sorted[i].1, out, seen)
+      }
+      out.write_string("}}")
     }
     Other(className~) => {
       out.write_string("{\"unmodelledClass\":")
       json_string(className, out)
+      out.write_string("}")
+    }
+    Cycle => out.write_string("{\"cycle\":true}")
+    Shared(oid~) => {
+      out.write_string("{\"shared\":")
+      out.write_string(oid.to_string())
       out.write_string("}")
     }
   }

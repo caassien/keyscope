@@ -28,7 +28,7 @@ fn fixture(name : String) -> Bytes raise {
 /// silently stops being tested is exactly what this file exists to prevent.
 let fixtures : Array[String] = [
   "sample.plist", "strings.plist", "numbers.plist", "collections.plist", "classes.plist",
-  "root_array.plist", "root_string.plist",
+  "root_array.plist", "root_string.plist", "urls.plist",
 ]
 
 ///|
