@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0
+
+Pointing the sweep at every file on the machine rather than at a list built from
+`.plist` names exposed two ways its own summary could mislead, and one
+per-file cost in the cross-check large enough to make it unusable at scale.
+
+### Added
+
+- `is_keyed_archive(Bplist) -> Bool` and `has_bplist_magic(Bytes) -> Bool`. A
+  caller walking a directory needs both: one to skip files that are not
+  plists, and one to tell "this file is not an archive" from "this archive
+  would not decode". The second is the distinction the sweep had been getting
+  wrong, and it belongs in the library rather than in the tool.
+- `plain.plist` fixture: a binary plist written by `PropertyListSerialization`
+  that is not an archive. It carries a `$objects` key on purpose, so that a
+  check keyed on the wrong key cannot pass by absence.
+
+### Fixed
+
+- **The sweep never ran the object layer unless `--json` was given.** The
+  summary line therefore read `archives decoded 0, archive failures 0` — not
+  because nothing failed, but because nothing was tried. That line is what the
+  README quoted as evidence that 20979 archives decoded. Both decodes run every
+  time now.
+- **The sweep counted every ordinary binary plist as a broken archive.**
+  110360 of the 130551 plists on this machine are not keyed archives; running
+  the object layer over them and counting the refusals as failures reported a
+  number that said nothing about the object layer. Files that do not declare
+  `$archiver` are counted separately as `not an archive`.
+- **The sweep's magic check tested one byte, not eight.** `bytes[0] == 0x62`
+  is `'b'`, so a `.css` and a `.h` from `/Applications` — both beginning with
+  the word "bundle" — were sent to the parser and counted as plist failures.
+- **`scripts/crosscheck.py` started one process per file.** `moon run` costs
+  about a second even when the decode is microseconds, so a 20191-file
+  comparison was hours of process startup. It decodes the whole list with one
+  `tools/sweep` process now and takes 36 seconds; 20199 compared, no
+  disagreements beyond the 317 that differ only in which occurrence of a shared
+  object was expanded.
+
 ## 0.4.0
 
 ### Added

@@ -98,6 +98,11 @@ Reading:
 - `parse_bplist(Bytes) -> Bplist` — decode the plist alone, without interpreting
   the archive structure; useful when the file is a plain plist and not an
   archive
+- `has_bplist_magic(Bytes) -> Bool` and `is_keyed_archive(Bplist) -> Bool` —
+  for a caller walking a directory. The first skips files that are not plists
+  without paying an exception per file; the second separates "not an archive"
+  from "an archive that would not decode", which are different answers and only
+  the second is a bug
 
 Rendering, at two levels:
 
@@ -182,6 +187,14 @@ malformed files instead — a count that is not an integer, an integer wider tha
 sixteen bytes, a reference past the end of the table — so each rejection is
 exercised rather than assumed.
 
+`plain.plist` is the one fixture that is not an archive: `PropertyListSerialization`
+writes a binary plist with none of `$version`, `$archiver`, `$top` or
+`$objects`, and Foundation's unarchiver returns nil for it. It is there because
+the sweep has to distinguish that from a failure, and it carries a `$objects`
+key holding a plain array — the near miss. Without that key a check keyed on
+`$objects` instead of `$archiver` passes the test by absence, which is how the
+first version of the test failed to catch exactly that mutation.
+
 CI runs on Linux only, and that is the point rather than a simplification. The
 library claims to read an Apple format with no Apple framework; the machine
 that shows the claim holds is the one with no CoreFoundation on it. The suite
@@ -195,7 +208,7 @@ build hides the real failure next time. That job also regenerates the fixtures
 and fails if the committed bytes moved, which is the one check that genuinely
 needs Foundation.
 
-Fourteen mutations were applied to the decoder to check that the tests are not
+Seventeen mutations were applied to the decoder to check that the tests are not
 decorative, and each one broke at least one test:
 
 | Mutation | Caught by |
@@ -214,23 +227,37 @@ decorative, and each one broke at least one test:
 | an unmodelled class's fields dropped | the unmodelled-class test |
 | `$class` kept among an unmodelled object's fields | the unmodelled-class test |
 | a data value in `$top` refused | the `$top` metadata test |
+| an `NSURL` base that is a string treated as unmodelled | the NSURL shapes test |
+| the magic checked on one byte instead of eight | the magic test |
+| `is_keyed_archive` keyed on `$objects` rather than `$archiver` | `plain.plist` |
 
 ## Against the real world
 
-Eight fixtures are a small sample. macOS itself is the larger one, so
+Nine fixtures are a small sample. macOS itself is the larger one, so
 `tools/sweep` reads every binary property list it can be pointed at:
 
 ```console
 $ find /System/Library /Library /Applications -type f > /tmp/paths.txt
 $ moon run tools/sweep --target native --release -- /tmp/paths.txt
-plists read 20979, plist failures 0, archives decoded 0, archive failures 0,
-  not a binary plist 0
+plists read 130551, plist failures 0, of which archives 20191,
+  archives decoded 20191, archive failures 0, not an archive 110360,
+  not a binary plist 527978
 ```
 
-20979 keyed archives, no failures. The count is larger than the 1588 an earlier
-sweep reported because that one only looked at files named `.plist`; the
-archives that matter most — Interface Builder `.nib` files, Core Data `.mom`
-models, GarageBand's `.loopdata` — have other names.
+20191 keyed archives, no failures, out of 130551 binary plists on this machine.
+The count is larger than the 1588 an earlier sweep reported because that one
+only looked at files named `.plist`; the archives that matter most — Interface
+Builder `.nib` files, Core Data `.mom` models, GarageBand's `.loopdata` — have
+other names.
+
+Two numbers in that line exist because the sweep got them wrong twice. It once
+reported `archives decoded 0, archive failures 0` in summary mode: the object
+layer only ran under `--json`, so the summary was quiet because it had not
+looked, not because nothing had failed — a counter that cannot go down is not a
+check. And it treated every ordinary binary plist the object layer declined as
+a broken archive, which counted 110360 files that were never archives at all.
+A file is an archive if it names an `$archiver`; anything else is `not an
+archive`, which is a different outcome from an archive that would not decode.
 
 Running the object layer over all of them found eight bugs that no fixture could
 reach, and every one of them was a file the reader had been quietly getting
@@ -256,9 +283,11 @@ wrong:
 - **`$objects[0]` is the nil sentinel.** A reference to it means nothing; the
   code returned the four-character string `"$null"`. A `"$null"` at any other
   index is a string the file really contains, and one archive here has two.
-- **An unmodelled class is not an empty answer.** 16597 of the 20979 archives
-  have one at the root — `LCFileData`, `NSIBObjectData`, `NSManagedObjectModel`
-  — and the reader reported one line for each, discarding everything inside.
+- **An unmodelled class is not an empty answer.** 16597 of the 20191 archives
+  are a GarageBand `LCFileData` at the root, and 19393 root entries across the
+  whole machine name a class this library does not model — `LCFileData`,
+  `NSIBObjectData`, `NSManagedObjectModel` — and the reader reported one line
+  for each, discarding everything inside.
   The fields are in the file whether or not their meaning is known; they are
   decoded now.
 - **An archive is a graph, and it has cycles.** Once unmodelled classes were
@@ -290,11 +319,18 @@ $ python3 scripts/crosscheck.py
   ...
 ALL MATCH
 
-$ python3 scripts/crosscheck.py /tmp/live.txt
+$ python3 scripts/crosscheck.py /tmp/archives.txt
 ...
-347 of 20381 differ only in which occurrence of a shared object was expanded
+317 of 20199 differ only in which occurrence of a shared object was expanded
 ALL MATCH
 ```
+
+It decodes the whole list with one `tools/sweep` process rather than one
+`moon run cmd/main` per file. The per-file version is the obvious way to write
+it and takes about a second a file, because each invocation rebuilds and starts
+the CLI: 20191 files is six hours of process startup rather than of comparison.
+The sweep writes one JSON document per line, which is the same output from one
+process, and the whole comparison takes 36 seconds.
 
 The second line is the honest limit of the comparison. Which occurrence of a
 shared object gets expanded and which get named depends on the order the tree is

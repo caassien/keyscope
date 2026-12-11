@@ -8,9 +8,13 @@ pub const BPLIST_VERSION : UInt32 = 0x7374_3030
 
 pub fn archive_of(Bplist) -> Archive raise KeyscopeError
 
+pub fn has_bplist_magic(Bytes) -> Bool
+
 pub fn hex(Int64) -> String
 
 pub fn hex_bytes(Bytes) -> String
+
+pub fn is_keyed_archive(Bplist) -> Bool
 
 pub fn parse_archive(Bytes) -> Archive raise KeyscopeError
 
