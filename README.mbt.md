@@ -276,7 +276,7 @@ ALL MATCH
 
 $ python3 scripts/crosscheck.py /tmp/live.txt
 ...
-1849 of 20373 differ only in which occurrence of a shared object was expanded
+347 of 20381 differ only in which occurrence of a shared object was expanded
 ALL MATCH
 ```
 
