@@ -37,6 +37,7 @@ fn main raise {
   let mut skipped = 0
   let mut failed = 0
   let mut archives = 0
+  let mut archive_failed = 0
   let failure_examples : Array[(String, String)] = []
   for view in text.split("\n") {
     let p = view.to_owned()
@@ -53,44 +54,58 @@ fn main raise {
       skipped = skipped + 1
       continue
     }
-    try {
-      let bp = @lib.parse_bplist(bytes)
-      ok = ok + 1
-      if as_json {
-        // A caller comparing against another implementation wants the whole
-        // tree; a caller reading a summary does not.
-        let a = @lib.parse_archive(bytes)
-        archives = archives + 1
-        let out = StringBuilder()
-        out.write_string("{\"file\":")
-        out.write_string(@lib.Node::Str(p).to_json())
-        out.write_string(",\"roots\":{")
-        for i in 0..<a.roots.length() {
-          if i > 0 {
-            out.write_string(",")
-          }
-          out.write_string(@lib.Node::Str(a.roots[i].0).to_json())
-          out.write_string(":")
-          out.write_string(a.roots[i].1.to_json())
-        }
-        out.write_string("}}")
-        println(out.to_string())
-      } else {
-        ignore(bp)
-      }
-    } catch {
+    // The two decodes are counted separately, because they are separate
+    // claims. Counting `ok` after `parse_bplist` alone reported "read 20979,
+    // failed 0" while 2194 archives were being rejected by the object layer:
+    // the plist had parsed, so the file looked fine, and `--json` silently
+    // wrote nothing for it. A summary that cannot go down is not a check.
+    let bp = @lib.parse_bplist(bytes) catch {
       e => {
         failed = failed + 1
         if failure_examples.length() < 10 {
-          failure_examples.push((p, e.to_string()))
+          failure_examples.push((p, "plist: \{e.to_string()}"))
         }
+        continue
       }
     }
+    ok = ok + 1
+    if !as_json {
+      ignore(bp)
+      continue
+    }
+    // A caller comparing against another implementation wants the whole tree;
+    // a caller reading a summary does not.
+    let a = @lib.parse_archive(bytes) catch {
+      e => {
+        archive_failed = archive_failed + 1
+        if failure_examples.length() < 10 {
+          failure_examples.push((p, "archive: \{e.to_string()}"))
+        }
+        continue
+      }
+    }
+    archives = archives + 1
+    let out = StringBuilder()
+    out.write_string("{\"file\":")
+    out.write_string(@lib.Node::Str(p).to_json())
+    out.write_string(",\"roots\":{")
+    for i in 0..<a.roots.length() {
+      if i > 0 {
+        out.write_string(",")
+      }
+      out.write_string(@lib.Node::Str(a.roots[i].0).to_json())
+      out.write_string(":")
+      out.write_string(a.roots[i].1.to_json())
+    }
+    out.write_string("}}")
+    println(out.to_string())
   }
   if as_json {
     return
   }
-  println("read \{ok}, failed \{failed}, not a binary plist \{skipped}")
+  println(
+    "plists read \{ok}, plist failures \{failed}, archives decoded \{archives}, archive failures \{archive_failed}, not a binary plist \{skipped}",
+  )
   for pair in failure_examples {
     println("  \{pair.0}")
     println("    \{pair.1}")
